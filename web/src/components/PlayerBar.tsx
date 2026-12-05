@@ -61,6 +61,28 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
     };
   }, [client, currentEpisode?.id, currentEpisode?.segments?.length]);
 
+  useEffect(() => {
+    if (!currentEpisode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      skipBy(e.key === 'ArrowLeft' ? -15 : 30);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentEpisode, skipBy]);
+
   const activeCaption = useMemo(() => {
     if (!showCaptions || utterances.length === 0) return '';
     for (let i = 0; i < utterances.length; i++) {
