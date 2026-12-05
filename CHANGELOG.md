@@ -1,5 +1,11 @@
 # Changelog
 
+### 0.12.1 (2026-12-06)
+
+#### Bug Fixes
+
+- set Android widget minWidth/minHeight for true 4x1 sizing (8c1153c)
+
 ## 0.12.0 (2026-12-06)
 
 #### Features
