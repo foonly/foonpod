@@ -189,7 +189,7 @@ func TestAnalyzeAudioWithGeminiMock(t *testing.T) {
 					{
 						"content": map[string]any{
 							"parts": []map[string]string{
-								{"text": `{"ads":[{"start_sec":12.0,"end_sec":58.5,"label":"BetterHelp ad","confidence":0.94}]}`},
+								{"text": `{"ads":[{"start_time":"00:12","end_time":"00:58.5","label":"BetterHelp ad","start_quote":"This episode is sponsored","end_quote":"visit betterhelp.com","confidence":0.94}]}`},
 							},
 						},
 					},

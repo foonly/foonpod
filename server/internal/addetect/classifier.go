@@ -16,9 +16,9 @@ import (
 
 const (
 	minConfidence     = 0.75
-	minAdDurationSec  = 10.0
+	minAdDurationSec  = 20.0
 	maxAdDurationSec  = 360.0
-	mergeGapSec       = 5.0
+	mergeGapSec       = 15.0
 	windowDurationSec = 1800.0 // 30-minute transcript windows
 	windowOverlapSec  = 120.0  // 2-minute overlap so mid-window ads aren't cut in half
 )
