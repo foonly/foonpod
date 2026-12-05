@@ -45,12 +45,12 @@ object AutoBrowseTree {
             .build()
     }
 
-    fun episodeItem(details: EpisodeWithDetails): MediaItem {
+    fun episodeItem(details: EpisodeWithDetails, streamUrl: String? = null): MediaItem {
         val localFile = details.localPath?.let { File(it) }
         val mediaUri = if (details.isDownloaded && localFile?.exists() == true) {
             Uri.fromFile(localFile)
         } else {
-            Uri.parse(details.episode.audioUrl)
+            Uri.parse(streamUrl?.takeIf { it.isNotBlank() } ?: details.episode.audioUrl)
         }
 
         val subtitle = buildString {

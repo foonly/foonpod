@@ -132,7 +132,8 @@ export function PlayerProvider({
         audio.src = localUrl;
         setIsLocalSource(true);
       } else {
-        audio.src = episode.audio_url;
+        // Prefer server pass-through stream so DAI audio matches server transcript & ad timestamps
+        audio.src = client.streamUrl(episode.id);
         setIsLocalSource(false);
       }
 
@@ -155,9 +156,9 @@ export function PlayerProvider({
       try {
         await audio.play();
       } catch {
-        // Fallback to CORS proxy stream if direct audio_url failed
-        if (!localUrl && audio.src === episode.audio_url) {
-          audio.src = client.streamUrl(episode.id);
+        // Fallback to direct publisher audio_url if proxy stream failed
+        if (!localUrl && audio.src !== episode.audio_url) {
+          audio.src = episode.audio_url;
           await audio.play().catch(() => {});
         }
       }

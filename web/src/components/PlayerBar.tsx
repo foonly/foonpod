@@ -59,7 +59,7 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
     return () => {
       cancelled = true;
     };
-  }, [client, currentEpisode?.id]);
+  }, [client, currentEpisode?.id, currentEpisode?.segments?.length]);
 
   const activeCaption = useMemo(() => {
     if (!showCaptions || utterances.length === 0) return '';

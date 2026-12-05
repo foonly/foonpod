@@ -46,8 +46,16 @@ class DownloadWorker(
             )
 
             try {
-                val req = Request.Builder()
-                    .url(details.episode.audioUrl)
+                // Prefer server pass-through stream so DAI audio matches server ad-skip timestamps
+                val session = repo.prefs.getSession()
+                val reqBuilder = if (session != null) {
+                    Request.Builder()
+                        .url("${session.serverUrl.trimEnd('/')}/api/v1/episodes/$epId/stream")
+                        .header("Authorization", "Bearer ${session.token}")
+                } else {
+                    Request.Builder().url(details.episode.audioUrl)
+                }
+                val req = reqBuilder
                     .header("User-Agent", "Foonpod-Android/1.0")
                     .build()
 

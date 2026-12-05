@@ -39,23 +39,24 @@ export async function downloadEpisodeAudio(
     throw new Error('Cache Storage is unavailable in this browser context');
   }
 
-  // Try direct publisher download first; fall back to server CORS pass-through proxy.
+  // Prefer server pass-through stream so DAI audio matches server transcript & ad timestamps;
+  // fall back to direct publisher URL if needed.
   let response: Response | null = null;
   try {
-    const direct = await fetch(episode.audio_url, { mode: 'cors' });
-    if (direct.ok) {
-      response = direct;
+    const proxied = await fetch(client.streamUrl(episode.id));
+    if (proxied.ok) {
+      response = proxied;
     }
   } catch {
-    // Expected when podcast CDN does not emit CORS headers
+    // Fall back to direct URL below
   }
 
   if (!response) {
-    const proxied = await fetch(client.streamUrl(episode.id));
-    if (!proxied.ok) {
-      throw new Error(`Audio download failed (HTTP ${proxied.status})`);
+    const direct = await fetch(episode.audio_url, { mode: 'cors' });
+    if (!direct.ok) {
+      throw new Error(`Audio download failed (HTTP ${direct.status})`);
     }
-    response = proxied;
+    response = direct;
   }
 
   const contentLength = Number(response.headers.get('content-length') || episode.audio_bytes || 0);

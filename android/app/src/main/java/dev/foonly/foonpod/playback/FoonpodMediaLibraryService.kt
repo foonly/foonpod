@@ -319,10 +319,14 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<List<MediaItem>> = serviceScope.future {
+            val session = repository.prefs.getSession()
             val resolved = mediaItems.mapNotNull { req ->
                 val epId = AutoBrowseTree.extractEpisodeId(req.mediaId)
                 val details = repository.dao.getEpisodeWithDetails(epId) ?: return@mapNotNull null
-                AutoBrowseTree.episodeItem(details)
+                val streamUrl = session?.let {
+                    "${it.serverUrl.trimEnd('/')}/api/v1/episodes/$epId/stream?token=${android.net.Uri.encode(it.token)}"
+                }
+                AutoBrowseTree.episodeItem(details, streamUrl)
             }
             // Schedule resume seek for the first item if it has saved progress
             resolved.firstOrNull()?.let { first ->
