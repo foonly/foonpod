@@ -20,6 +20,9 @@ import dev.foonly.foonpod.FoonpodApp
 import dev.foonly.foonpod.MainActivity
 import dev.foonly.foonpod.R
 import dev.foonly.foonpod.data.FoonpodRepository
+import dev.foonly.foonpod.widget.FoonpodWidgetProvider
+import dev.foonly.foonpod.widget.FoonpodWidgetUpdater
+import dev.foonly.foonpod.widget.WidgetPlaybackState
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -74,6 +77,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                 if (!isPlaying) {
                     persistCurrentPosition(played = false, triggerSync = true)
                 }
+                pushWidgetUpdate()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -84,6 +88,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                         serviceScope.launch { repository.removeFromQueue(epId) }
                     }
                 }
+                pushWidgetUpdate()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -114,6 +119,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                 activeDurationMs = 0L
                 adSkipper.resetForEpisode(epId)
                 observeRemotePositionForEpisode(epId)
+                pushWidgetUpdate()
             }
         })
 
@@ -141,11 +147,85 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
         startPlaybackMonitorLoop()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            FoonpodWidgetProvider.ACTION_PLAY_PAUSE -> handleWidgetPlayPause()
+            FoonpodWidgetProvider.ACTION_REWIND_15 -> {
+                if (player.currentMediaItem != null) {
+                    player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L))
+                    persistCurrentPosition(played = false, triggerSync = true)
+                    pushWidgetUpdate()
+                }
+            }
+            FoonpodWidgetProvider.ACTION_FORWARD_30 -> {
+                if (player.currentMediaItem != null) {
+                    val maxDur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                    player.seekTo((player.currentPosition + 30_000L).coerceAtMost(maxDur))
+                    persistCurrentPosition(played = false, triggerSync = true)
+                    pushWidgetUpdate()
+                }
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun handleWidgetPlayPause() {
+        if (player.currentMediaItem != null) {
+            if (player.isPlaying) player.pause() else player.play()
+            pushWidgetUpdate()
+            return
+        }
+        // Cold start from widget: resume latest in-progress episode or top of Up Next
+        serviceScope.launch {
+            val details = repository.dao.getInProgressEpisodes().firstOrNull()
+                ?: repository.dao.getQueueEpisodes().firstOrNull()
+                ?: return@launch
+            val session = repository.prefs.getSession()
+            val epId = details.episode.id
+            val streamUrl = session?.let {
+                "${it.serverUrl.trimEnd('/')}/api/v1/episodes/$epId/stream?token=${android.net.Uri.encode(it.token)}"
+            }
+            val item = AutoBrowseTree.episodeItem(details, streamUrl)
+            player.setMediaItem(item)
+            player.prepare()
+            val resumeMs = ((details.resumePositionSec ?: 0.0) * 1000.0).toLong()
+            if (resumeMs > 2000L) {
+                player.seekTo(resumeMs)
+            }
+            player.play()
+            pushWidgetUpdate(forcePlaying = true)
+        }
+    }
+
+    private fun pushWidgetUpdate(forcePlaying: Boolean? = null) {
+        if (!FoonpodWidgetUpdater.hasWidgets(this)) return
+        val item = player.currentMediaItem
+        if (item == null) {
+            FoonpodWidgetUpdater.refreshFromDb(this)
+            return
+        }
+        val meta = item.mediaMetadata
+        val durMs = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: activeDurationMs
+        val posMs = player.currentPosition.coerceAtLeast(0L)
+        FoonpodWidgetUpdater.update(
+            this,
+            WidgetPlaybackState(
+                episodeTitle = meta.title?.toString().orEmpty(),
+                podcastTitle = meta.artist?.toString()?.ifBlank { meta.albumTitle?.toString().orEmpty() }.orEmpty(),
+                artworkUrl = meta.artworkUri?.toString().orEmpty(),
+                positionMs = posMs,
+                durationMs = durMs,
+                isPlaying = forcePlaying ?: player.isPlaying
+            )
+        )
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaLibrarySession
 
     override fun onDestroy() {
         persistCurrentPosition(played = false, triggerSync = true)
+        pushWidgetUpdate(forcePlaying = false)
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         player.release()
@@ -200,11 +280,15 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                     )
                     if (targetMs != null) {
                         player.seekTo(targetMs)
+                        pushWidgetUpdate()
                     }
                 }
 
-                // Persist progress every 15 seconds while playing
+                // Update widget every 5s and persist progress every 15s while playing
                 ticks++
+                if (ticks % 10 == 0) {
+                    pushWidgetUpdate()
+                }
                 if (ticks >= 30) {
                     ticks = 0
                     persistCurrentPosition(played = false, triggerSync = false)
@@ -231,6 +315,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                     val targetMs = if (state.played) 0L else (state.positionSec * 1000.0).toLong()
                     if (abs(player.currentPosition - targetMs) > 1500L) {
                         player.seekTo(targetMs)
+                        pushWidgetUpdate()
                     }
                 }
             }
@@ -279,11 +364,13 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                 ACTION_REWIND_15 -> {
                     player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L))
                     persistCurrentPosition(played = false, triggerSync = true)
+                    pushWidgetUpdate()
                 }
                 ACTION_FORWARD_30 -> {
                     val maxDur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
                     player.seekTo((player.currentPosition + 30_000L).coerceAtMost(maxDur))
                     persistCurrentPosition(played = false, triggerSync = true)
+                    pushWidgetUpdate()
                 }
                 ACTION_CYCLE_SPEED -> {
                     val speeds = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)

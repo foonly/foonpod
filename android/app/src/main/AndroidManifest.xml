@@ -43,5 +43,21 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- 4x1 Home-screen Player Widget -->
+        <receiver
+            android:name=".widget.FoonpodWidgetProvider"
+            android:exported="true"
+            android:label="Foonpod Player">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.foonly.foonpod.widget.PLAY_PAUSE" />
+                <action android:name="dev.foonly.foonpod.widget.REWIND_15" />
+                <action android:name="dev.foonly.foonpod.widget.FORWARD_30" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/foonpod_widget_info" />
+        </receiver>
     </application>
 </manifest>
