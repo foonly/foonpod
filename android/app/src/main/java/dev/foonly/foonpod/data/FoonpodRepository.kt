@@ -177,6 +177,9 @@ class FoonpodRepository(
                 updatedAt = now
             )
         )
+        if (played && prefs.getPrefs().autoDeletePlayed) {
+            deleteDownload(episodeId)
+        }
         if (triggerSync) {
             SyncWorker.enqueueOneShot(context)
         }

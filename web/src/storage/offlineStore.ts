@@ -15,6 +15,7 @@ export interface SkipCategories {
 export interface UserPrefs {
   autoSkipAds: boolean;
   skipCategories: SkipCategories;
+  autoDeletePlayed: boolean;
   playbackRate: number;
 }
 
@@ -25,6 +26,7 @@ const DEFAULT_PREFS: UserPrefs = {
     inserted_ad: true,
     self_sponsor: true,
   },
+  autoDeletePlayed: true,
   playbackRate: 1.0,
 };
 

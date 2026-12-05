@@ -200,6 +200,32 @@ interface FoonpodDao {
                ps.played AS played,
                d.localPath AS localPath,
                d.status AS downloadStatus,
+               d.progress AS downloadProgress,
+               (SELECT COUNT(1) FROM episode_segments s WHERE s.episodeId = e.id AND s.kind = 'ad') AS adSegmentCount
+        FROM downloads d
+        JOIN episodes e ON e.id = d.episodeId
+        LEFT JOIN podcasts p ON p.id = e.podcastId
+        LEFT JOIN playback_states ps ON ps.episodeId = e.id
+        WHERE d.status = 'completed'
+        ORDER BY e.publishedAt DESC
+        """
+    )
+    fun observeDownloadedEpisodes(): Flow<List<EpisodeWithDetails>>
+
+    @Query("SELECT * FROM downloads WHERE status = 'completed'")
+    fun observeCompletedDownloads(): Flow<List<DownloadEntity>>
+
+    @Query(
+        """
+        SELECT e.*,
+               p.title AS podcastTitle,
+               p.author AS podcastAuthor,
+               p.imageUrl AS podcastImageUrl,
+               ps.positionSec AS positionSec,
+               ps.durationSec AS stateDurationSec,
+               ps.played AS played,
+               d.localPath AS localPath,
+               d.status AS downloadStatus,
                d.progress AS downloadProgress
         FROM downloads d
         JOIN episodes e ON e.id = d.episodeId

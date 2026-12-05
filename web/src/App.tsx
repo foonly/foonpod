@@ -221,6 +221,15 @@ export function App() {
     });
   }, [client, selectedPodcastId, session]);
 
+  const handleRemoveDownload = useCallback(async (epId: string) => {
+    await removeDownloadedAudio(epId);
+    setDownloadedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(epId);
+      return next;
+    });
+  }, []);
+
   const handleProgressSync = useCallback(
     (state: PlaybackState, immediate = false) => {
       setEpisodesById((prev) => {
@@ -228,6 +237,9 @@ export function App() {
         if (!ep) return prev;
         return { ...prev, [state.episode_id]: { ...ep, playback_state: state } };
       });
+      if (state.played && prefs.autoDeletePlayed && downloadedIds.has(state.episode_id)) {
+        void handleRemoveDownload(state.episode_id);
+      }
       if (immediate && session) {
         void client
           .updateEpisodeState(state.episode_id, {
@@ -242,7 +254,7 @@ export function App() {
           });
       }
     },
-    [client, session],
+    [client, downloadedIds, handleRemoveDownload, prefs.autoDeletePlayed, session],
   );
 
   const handleUpdateQueue = useCallback(
@@ -292,15 +304,6 @@ export function App() {
     },
     [client],
   );
-
-  const handleRemoveDownload = useCallback(async (epId: string) => {
-    await removeDownloadedAudio(epId);
-    setDownloadedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(epId);
-      return next;
-    });
-  }, []);
 
   const handleTogglePlayed = useCallback(
     (ep: Episode) => {
@@ -608,9 +611,13 @@ export function App() {
                 <SettingsPage
                   session={session}
                   prefs={prefs}
-                  downloadedCount={downloadedIds.size}
+                  downloadedEpisodes={Array.from(downloadedIds)
+                    .map((id) => episodesById[id])
+                    .filter(Boolean)}
+                  podcastsById={podcastsById}
                   lastSyncedAt={lastSyncedAt}
                   onUpdatePrefs={handleUpdatePrefs}
+                  onRemoveDownload={(id) => void handleRemoveDownload(id)}
                   onExportOPML={async () => {
                     const xml = await client.exportOPML();
                     const blob = new Blob([xml], { type: 'application/xml' });

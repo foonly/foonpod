@@ -431,119 +431,226 @@ fun SettingsScreen(
     onSignedOut: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val downloadedEpisodes by repository.dao.observeDownloadedEpisodes().collectAsState(initial = emptyList())
+    val completedDownloads by repository.dao.observeCompletedDownloads().collectAsState(initial = emptyList())
+    val sizeByEp = remember(completedDownloads) { completedDownloads.associate { it.episodeId to it.sizeBytes } }
+    val totalMb = remember(completedDownloads) {
+        completedDownloads.sumOf { it.sizeBytes } / (1024.0 * 1024.0)
+    }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Account", style = MaterialTheme.typography.titleSmall)
-                Text("User: ${session.username}", style = MaterialTheme.typography.bodySmall)
-                Text("Server: ${session.serverUrl}", style = MaterialTheme.typography.bodySmall)
-                Text("Last synced: ${prefs.lastSyncedAt.ifBlank { "Never" }}", style = MaterialTheme.typography.bodySmall)
-                Text("Version: v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
-            }
+        item(key = "hdr") {
+            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Auto-skip ad segments", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "Works on phone & Android Auto",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = prefs.autoSkipAds,
-                onCheckedChange = { scope.launch { repository.prefs.setAutoSkipAds(it) } }
-            )
-        }
-
-        if (prefs.autoSkipAds) {
+        item(key = "account") {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Host-read ads", style = MaterialTheme.typography.bodySmall)
-                        Checkbox(
-                            checked = prefs.skipHostRead,
-                            onCheckedChange = { scope.launch { repository.prefs.setSkipHostRead(it) } }
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Account", style = MaterialTheme.typography.titleSmall)
+                    Text("User: ${session.username}", style = MaterialTheme.typography.bodySmall)
+                    Text("Server: ${session.serverUrl}", style = MaterialTheme.typography.bodySmall)
+                    Text("Last synced: ${prefs.lastSyncedAt.ifBlank { "Never" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Version: v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        item(key = "ad_skip") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-skip ad segments", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Works on phone & Android Auto",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Inserted ads & promos", style = MaterialTheme.typography.bodySmall)
-                        Checkbox(
-                            checked = prefs.skipInsertedAd,
-                            onCheckedChange = { scope.launch { repository.prefs.setSkipInsertedAd(it) } }
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Self-sponsors", style = MaterialTheme.typography.bodySmall)
-                        Checkbox(
-                            checked = prefs.skipSelfSponsor,
-                            onCheckedChange = { scope.launch { repository.prefs.setSkipSelfSponsor(it) } }
-                        )
+                    Switch(
+                        checked = prefs.autoSkipAds,
+                        onCheckedChange = { scope.launch { repository.prefs.setAutoSkipAds(it) } }
+                    )
+                }
+
+                if (prefs.autoSkipAds) {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Host-read ads", style = MaterialTheme.typography.bodySmall)
+                                Checkbox(
+                                    checked = prefs.skipHostRead,
+                                    onCheckedChange = { scope.launch { repository.prefs.setSkipHostRead(it) } }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Inserted ads & promos", style = MaterialTheme.typography.bodySmall)
+                                Checkbox(
+                                    checked = prefs.skipInsertedAd,
+                                    onCheckedChange = { scope.launch { repository.prefs.setSkipInsertedAd(it) } }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Self-sponsors", style = MaterialTheme.typography.bodySmall)
+                                Checkbox(
+                                    checked = prefs.skipSelfSponsor,
+                                    onCheckedChange = { scope.launch { repository.prefs.setSkipSelfSponsor(it) } }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Auto-download Queue on Wi-Fi", style = MaterialTheme.typography.bodyMedium)
+        item(key = "wifi_dl") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-download Queue on Wi-Fi", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Keeps Up Next ready for offline driving",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.autoDownloadQueueWifi,
+                    onCheckedChange = { scope.launch { repository.prefs.setAutoDownloadQueueWifi(it) } }
+                )
+            }
+        }
+
+        item(key = "auto_del") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-delete download when played", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Frees phone storage when an episode finishes",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = prefs.autoDeletePlayed,
+                    onCheckedChange = { scope.launch { repository.prefs.setAutoDeletePlayed(it) } }
+                )
+            }
+        }
+
+        item(key = "dl_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        "Downloaded Episodes (${downloadedEpisodes.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "%.1f MB used locally".format(totalMb),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (downloadedEpisodes.isNotEmpty()) {
+                    TextButton(onClick = { scope.launch { repository.clearAllDownloads() } }) {
+                        Text("Clear All")
+                    }
+                }
+            }
+        }
+
+        if (downloadedEpisodes.isEmpty()) {
+            item(key = "dl_empty") {
                 Text(
-                    "Keeps Up Next ready for offline driving",
-                    style = MaterialTheme.typography.labelSmall,
+                    "No downloaded episodes on this device.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Switch(
-                checked = prefs.autoDownloadQueueWifi,
-                onCheckedChange = { scope.launch { repository.prefs.setAutoDownloadQueueWifi(it) } }
-            )
-        }
-
-        OutlinedButton(
-            onClick = { scope.launch { repository.clearAllDownloads() } },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Clear Local Downloads")
-        }
-
-        Button(
-            onClick = {
-                scope.launch {
-                    repository.signOut()
-                    onSignedOut()
+        } else {
+            items(downloadedEpisodes, key = { "dl_${it.episode.id}" }) { ep ->
+                val bytes = sizeByEp[ep.episode.id] ?: ep.episode.audioBytes
+                val mb = bytes / (1024.0 * 1024.0)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                ep.episode.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                buildString {
+                                    append(ep.podcastTitle.orEmpty())
+                                    if (mb > 0.05) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("%.1f MB".format(mb))
+                                    }
+                                    if (ep.isPlayed) append(" · Played")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = { scope.launch { repository.deleteDownload(ep.episode.id) } }) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Download")
+                        }
+                    }
                 }
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Sign Out")
+            }
+        }
+
+        item(key = "signout") {
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    scope.launch {
+                        repository.signOut()
+                        onSignedOut()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Sign Out")
+            }
         }
     }
 }

@@ -1,26 +1,37 @@
 import { Download, HardDrive, LogOut, Scissors, Trash2 } from 'lucide-react';
-import type { AuthSession } from '../types';
+import type { AuthSession, Episode, Podcast } from '../types';
 import type { UserPrefs } from '../storage/offlineStore';
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function SettingsPage({
   session,
   prefs,
-  downloadedCount,
+  downloadedEpisodes,
+  podcastsById,
   lastSyncedAt,
   onUpdatePrefs,
   onExportOPML,
+  onRemoveDownload,
   onClearDownloads,
   onSignOut,
 }: {
   session: AuthSession;
   prefs: UserPrefs;
-  downloadedCount: number;
+  downloadedEpisodes: Episode[];
+  podcastsById: Record<string, Podcast>;
   lastSyncedAt: string | null;
   onUpdatePrefs: (next: UserPrefs) => void;
   onExportOPML: () => void;
+  onRemoveDownload: (episodeId: string) => void;
   onClearDownloads: () => void;
   onSignOut: () => void;
 }) {
+  const totalBytes = downloadedEpisodes.reduce((sum, ep) => sum + (ep.audio_bytes || 0), 0);
   return (
     <div className="max-w-2xl space-y-6">
       <div>
@@ -104,27 +115,73 @@ export function SettingsPage({
         )}
       </div>
 
-      {/* Local Storage */}
-      <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-        <div className="flex items-start gap-3">
-          <HardDrive className="mt-0.5 h-5 w-5 text-emerald-400" />
-          <div>
-            <div className="text-sm font-medium text-white">Local Offline Audio</div>
-            <p className="text-xs text-zinc-400">
-              {downloadedCount} downloaded {downloadedCount === 1 ? 'episode' : 'episodes'} cached on
-              this device.
-            </p>
+      {/* Local Storage & Download Manager */}
+      <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <HardDrive className="mt-0.5 h-5 w-5 text-emerald-400" />
+            <div>
+              <div className="text-sm font-medium text-white">Local Offline Audio</div>
+              <p className="text-xs text-zinc-400">
+                {downloadedEpisodes.length} downloaded{' '}
+                {downloadedEpisodes.length === 1 ? 'episode' : 'episodes'}
+                {totalBytes > 0 ? ` · ~${formatBytes(totalBytes)}` : ''} cached on this device.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            disabled={downloadedEpisodes.length === 0}
+            onClick={onClearDownloads}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:border-red-500/50 hover:text-red-300 disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Clear All
+          </button>
         </div>
-        <button
-          type="button"
-          disabled={downloadedCount === 0}
-          onClick={onClearDownloads}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:border-red-500/50 hover:text-red-300 disabled:opacity-40"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Clear Cache
-        </button>
+
+        <label className="flex cursor-pointer items-center justify-between border-t border-zinc-800 pt-3 text-xs text-zinc-300">
+          <span>Auto-delete local download when episode is marked played</span>
+          <input
+            type="checkbox"
+            checked={prefs.autoDeletePlayed}
+            onChange={(e) => onUpdatePrefs({ ...prefs, autoDeletePlayed: e.target.checked })}
+            className="h-4 w-4 accent-indigo-600"
+          />
+        </label>
+
+        {downloadedEpisodes.length > 0 && (
+          <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/60">
+            {downloadedEpisodes.map((ep) => {
+              const pod = podcastsById[ep.podcast_id];
+              return (
+                <div
+                  key={ep.id}
+                  className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-zinc-200">{ep.title}</div>
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+                      <span className="truncate">{pod?.title || 'Podcast'}</span>
+                      {ep.audio_bytes > 0 && <span>· {formatBytes(ep.audio_bytes)}</span>}
+                      {ep.playback_state?.played && (
+                        <span className="text-indigo-400">· Played</span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveDownload(ep.id)}
+                    title="Delete local download"
+                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-red-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* OPML Export & Sign Out */}

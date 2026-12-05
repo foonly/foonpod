@@ -25,6 +25,7 @@ data class AppPrefs(
     val skipInsertedAd: Boolean = true,
     val skipSelfSponsor: Boolean = true,
     val autoDownloadQueueWifi: Boolean = true,
+    val autoDeletePlayed: Boolean = true,
     val playbackSpeed: Float = 1.0f,
     val lastSyncedAt: String = ""
 )
@@ -42,6 +43,7 @@ class PrefsStore(private val context: Context) {
         val SKIP_INSERTED_AD = booleanPreferencesKey("skip_inserted_ad")
         val SKIP_SELF_SPONSOR = booleanPreferencesKey("skip_self_sponsor")
         val AUTO_DOWNLOAD_QUEUE_WIFI = booleanPreferencesKey("auto_download_queue_wifi")
+        val AUTO_DELETE_PLAYED = booleanPreferencesKey("auto_delete_played")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val LAST_SYNCED_AT = stringPreferencesKey("last_synced_at")
     }
@@ -65,6 +67,7 @@ class PrefsStore(private val context: Context) {
             skipInsertedAd = p[Keys.SKIP_INSERTED_AD] ?: true,
             skipSelfSponsor = p[Keys.SKIP_SELF_SPONSOR] ?: true,
             autoDownloadQueueWifi = p[Keys.AUTO_DOWNLOAD_QUEUE_WIFI] ?: true,
+            autoDeletePlayed = p[Keys.AUTO_DELETE_PLAYED] ?: true,
             playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: 1.0f,
             lastSyncedAt = p[Keys.LAST_SYNCED_AT].orEmpty()
         )
@@ -130,6 +133,10 @@ class PrefsStore(private val context: Context) {
 
     suspend fun setAutoDownloadQueueWifi(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_DOWNLOAD_QUEUE_WIFI] = enabled }
+    }
+
+    suspend fun setAutoDeletePlayed(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_DELETE_PLAYED] = enabled }
     }
 
     suspend fun setPlaybackSpeed(speed: Float) {
