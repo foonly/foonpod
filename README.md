@@ -1,6 +1,6 @@
 # Foonpod
 
-Version 0.11.0
+Version 0.12.0
 
 Self-hosted podcast metadata & sync server (**Go + SQLite**) with a **TypeScript / React PWA** desktop client and a native **Kotlin / Jetpack Compose / Media3 Android & Android Auto** app.
 
@@ -62,7 +62,7 @@ Add these **Repository Secrets** in GitHub (**Settings → Secrets and variables
 | `DEPLOY_SSH_KEY` | Private SSH key authorized on the server |
 | `DEPLOY_PORT` | *(Optional)* SSH port (defaults to `22`) |
 
-Every push to `main` builds the embedded Linux `amd64` binary and deploys it to your server automatically. Pushing a tag like `v0.11.0` also publishes a GitHub Release with both the Linux server binary and the Android APK.
+Every push to `main` builds the embedded Linux `amd64` binary and deploys it to your server automatically. Pushing a tag like `v0.12.0` also publishes a GitHub Release with both the Linux server binary and the Android APK.
 
 ## Environment Variables
 

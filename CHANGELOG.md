@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0 (2026-12-06)
+
+#### Features
+
+- add 4x1 Android home-screen player widget (f21046a)
+- add left/right arrow key shortcuts (-15s / +30s) in web player (df9e88f)
+
+#### Bug Fixes
+
+- show actual cached byte size for downloaded web episodes (ef7f626)
+
 ## 0.11.0 (2026-12-05)
 
 #### Features
