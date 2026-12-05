@@ -1,0 +1,16 @@
+services:
+  foonpod:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      FOONPOD_ADDR: ":8080"
+      FOONPOD_DB_PATH: "/data/foonpod.db"
+      FOONPOD_POLL_INTERVAL: "30m"
+      FOONPOD_ALLOW_REGISTRATION: "false"
+    volumes:
+      - foonpod_data:/data
+    restart: unless-stopped
+
+volumes:
+  foonpod_data:

@@ -1,0 +1,91 @@
+export interface User {
+  id: string;
+  username: string;
+  created_at: string;
+}
+
+export interface Device {
+  id: string;
+  user_id: string;
+  name: string;
+  platform: string;
+  last_seen_at: string;
+}
+
+export interface AuthSession {
+  token: string;
+  deviceId: string;
+  user: User;
+  serverUrl: string; // empty string = same origin
+}
+
+export interface Podcast {
+  id: string;
+  feed_url: string;
+  title: string;
+  author: string;
+  description: string;
+  image_url: string;
+  last_fetched_at: string | null;
+  subscribed_at?: string;
+  unsubscribed_at?: string | null;
+  updated_at?: string;
+  episode_count?: number;
+  unplayed_count?: number;
+}
+
+export interface PlaybackState {
+  episode_id: string;
+  position_sec: number;
+  duration_sec: number;
+  played: boolean;
+  updated_at: string;
+  updated_by_device_id?: string;
+}
+
+export interface EpisodeSegment {
+  id: string;
+  episode_id: string;
+  start_sec: number;
+  end_sec: number;
+  kind: 'ad' | 'intro' | 'outro' | 'chapter' | string;
+  label: string;
+  source: string;
+  confidence: number;
+  created_at: string;
+}
+
+export interface Episode {
+  id: string;
+  podcast_id: string;
+  guid: string;
+  title: string;
+  description: string;
+  audio_url: string;
+  audio_mime: string;
+  audio_bytes: number;
+  duration_sec: number;
+  image_url: string;
+  published_at: string;
+  created_at: string;
+  playback_state?: PlaybackState;
+  segments?: EpisodeSegment[];
+}
+
+export interface SearchResult {
+  feed_url: string;
+  title: string;
+  author: string;
+  artwork_url: string;
+  genre: string;
+}
+
+export interface SyncResponse {
+  server_time: string;
+  podcasts: Podcast[];
+  episodes: Episode[];
+  playback_states: PlaybackState[];
+  queue: string[];
+  queue_updated_at: string;
+  segments: EpisodeSegment[];
+}

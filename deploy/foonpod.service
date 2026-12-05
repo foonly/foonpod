@@ -1,0 +1,29 @@
+[Unit]
+Description=Foonpod Self-Hosted Podcast Sync Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=foonpod
+Group=foonpod
+WorkingDirectory=/var/lib/foonpod
+ExecStart=/usr/local/bin/foonpod
+Restart=on-failure
+RestartSec=5s
+
+Environment=FOONPOD_ADDR=127.0.0.1:8080
+Environment=FOONPOD_DB_PATH=/var/lib/foonpod/foonpod.db
+Environment=FOONPOD_POLL_INTERVAL=30m
+Environment=FOONPOD_ALLOW_REGISTRATION=false
+Environment=FOONPOD_CORS_ORIGINS=https://foonpod.foonly.dev
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/foonpod
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

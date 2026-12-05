@@ -1,0 +1,502 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Compass,
+  Headphones,
+  Library,
+  ListMusic,
+  RefreshCw,
+  Settings,
+} from 'lucide-react';
+import { ApiError, FoonpodClient } from './api/client';
+import { AuthView } from './components/AuthView';
+import { PlayerBar } from './components/PlayerBar';
+import { DiscoverPage } from './pages/DiscoverPage';
+import { LibraryPage } from './pages/LibraryPage';
+import { PodcastDetailPage } from './pages/PodcastDetailPage';
+import { QueuePage } from './pages/QueuePage';
+import { SettingsPage } from './pages/SettingsPage';
+import { PlayerProvider } from './player/PlayerContext';
+import {
+  clearAllDownloadedAudio,
+  downloadEpisodeAudio,
+  listDownloadedEpisodeIds,
+  removeDownloadedAudio,
+} from './storage/audioCache';
+import {
+  clearPendingPlayback,
+  clearPendingQueue,
+  loadPendingPlayback,
+  loadPendingQueue,
+  loadPrefs,
+  loadSession,
+  loadSyncCursor,
+  queuePendingPlayback,
+  savePendingQueue,
+  savePrefs,
+  saveSession,
+  saveSyncCursor,
+  type UserPrefs,
+} from './storage/offlineStore';
+import type { AuthSession, Episode, PlaybackState, Podcast } from './types';
+
+type Tab = 'library' | 'queue' | 'discover' | 'settings';
+
+export function App() {
+  const [session, setSession] = useState<AuthSession | null>(() => loadSession());
+  const [prefs, setPrefs] = useState<UserPrefs>(() => loadPrefs());
+  const [tab, setTab] = useState<Tab>('library');
+  const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(null);
+
+  const [podcasts, setPodcasts] = useState<Podcast[]>([]);
+  const [episodesById, setEpisodesById] = useState<Record<string, Episode>>({});
+  const [queueIds, setQueueIds] = useState<string[]>([]);
+  const [downloadedIds, setDownloadedIds] = useState<Set<string>>(new Set());
+  const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
+  const [syncing, setSyncing] = useState(false);
+  const [refreshingPodcast, setRefreshingPodcast] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const client = useMemo(() => {
+    const c = new FoonpodClient();
+    c.setSession(session);
+    return c;
+  }, [session]);
+
+  const podcastsById = useMemo(() => {
+    const map: Record<string, Podcast> = {};
+    for (const p of podcasts) map[p.id] = p;
+    return map;
+  }, [podcasts]);
+
+  const subscribedUrls = useMemo(() => new Set(podcasts.map((p) => p.feed_url)), [podcasts]);
+
+  const handleSignOut = useCallback(() => {
+    saveSession(null);
+    setSession(null);
+    setPodcasts([]);
+    setEpisodesById({});
+    setQueueIds([]);
+    setSelectedPodcastId(null);
+  }, []);
+
+  // Load locally downloaded audio index on mount
+  useEffect(() => {
+    void listDownloadedEpisodeIds().then(setDownloadedIds);
+  }, []);
+
+  const syncWithServer = useCallback(
+    async (fullRefresh = false) => {
+      if (!session) return;
+      setSyncing(true);
+      try {
+        const pendingPlayback = Object.values(loadPendingPlayback());
+        const pendingQueue = loadPendingQueue();
+        const since = fullRefresh ? '' : loadSyncCursor();
+
+        const delta = await client.sync({
+          since,
+          playback_updates: pendingPlayback,
+          queue_update: pendingQueue,
+        });
+
+        clearPendingPlayback();
+        clearPendingQueue();
+        saveSyncCursor(delta.server_time);
+        setLastSyncedAt(delta.server_time);
+        setQueueIds(delta.queue ?? []);
+
+        // Refresh full subscribed list for accurate unplayed counts
+        const list = await client.listPodcasts();
+        setPodcasts(list);
+
+        // Merge episodes, playback states, and segments
+        setEpisodesById((prev) => {
+          const next = { ...prev };
+          for (const ep of delta.episodes ?? []) {
+            next[ep.id] = {
+              ...next[ep.id],
+              ...ep,
+              playback_state: ep.playback_state ?? next[ep.id]?.playback_state,
+              segments: ep.segments ?? next[ep.id]?.segments,
+            };
+          }
+          for (const ps of delta.playback_states ?? []) {
+            if (next[ps.episode_id]) {
+              next[ps.episode_id] = { ...next[ps.episode_id], playback_state: ps };
+            }
+          }
+          for (const seg of delta.segments ?? []) {
+            const ep = next[seg.episode_id];
+            if (ep) {
+              const existing = ep.segments ?? [];
+              if (!existing.some((s) => s.id === seg.id)) {
+                next[seg.episode_id] = { ...ep, segments: [...existing, seg] };
+              }
+            }
+          }
+          return next;
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          handleSignOut();
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [client, handleSignOut, session],
+  );
+
+  // Initial sync + periodic background sync + window focus sync
+  useEffect(() => {
+    if (!session) return;
+    void syncWithServer(true);
+    const interval = window.setInterval(() => void syncWithServer(false), 60_000);
+    const onFocus = () => void syncWithServer(false);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [session, syncWithServer]);
+
+  // Fetch episodes whenever a podcast is opened
+  useEffect(() => {
+    if (!session || !selectedPodcastId) return;
+    void client.listEpisodes(selectedPodcastId).then((eps) => {
+      setEpisodesById((prev) => {
+        const next = { ...prev };
+        for (const ep of eps) {
+          next[ep.id] = ep;
+        }
+        return next;
+      });
+    });
+  }, [client, selectedPodcastId, session]);
+
+  const handleProgressSync = useCallback(
+    (state: PlaybackState, immediate = false) => {
+      setEpisodesById((prev) => {
+        const ep = prev[state.episode_id];
+        if (!ep) return prev;
+        return { ...prev, [state.episode_id]: { ...ep, playback_state: state } };
+      });
+      if (immediate && session) {
+        void client
+          .updateEpisodeState(state.episode_id, {
+            position_sec: state.position_sec,
+            duration_sec: state.duration_sec,
+            played: state.played,
+            updated_at: state.updated_at,
+          })
+          .then(() => clearPendingPlayback())
+          .catch(() => {
+            // Remains in offline outbox until next sync
+          });
+      }
+    },
+    [client, session],
+  );
+
+  const handleUpdateQueue = useCallback(
+    (nextIds: string[]) => {
+      setQueueIds(nextIds);
+      savePendingQueue(nextIds);
+      void syncWithServer(false);
+    },
+    [syncWithServer],
+  );
+
+  const handleAddToQueue = useCallback(
+    (epId: string) => {
+      if (queueIds.includes(epId)) return;
+      handleUpdateQueue([...queueIds, epId]);
+    },
+    [handleUpdateQueue, queueIds],
+  );
+
+  const queueIdsRef = useRef(queueIds);
+  queueIdsRef.current = queueIds;
+
+  const handleEpisodeEnded = useCallback(
+    (ep: Episode) => {
+      if (queueIdsRef.current.includes(ep.id)) {
+        handleUpdateQueue(queueIdsRef.current.filter((id) => id !== ep.id));
+      }
+    },
+    [handleUpdateQueue],
+  );
+
+  const handleDownload = useCallback(
+    async (ep: Episode) => {
+      setDownloadProgress((p) => ({ ...p, [ep.id]: 1 }));
+      try {
+        await downloadEpisodeAudio(ep, client, (pct) => {
+          setDownloadProgress((p) => ({ ...p, [ep.id]: pct }));
+        });
+        setDownloadedIds((prev) => new Set(prev).add(ep.id));
+      } finally {
+        setDownloadProgress((p) => {
+          const next = { ...p };
+          delete next[ep.id];
+          return next;
+        });
+      }
+    },
+    [client],
+  );
+
+  const handleRemoveDownload = useCallback(async (epId: string) => {
+    await removeDownloadedAudio(epId);
+    setDownloadedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(epId);
+      return next;
+    });
+  }, []);
+
+  const handleTogglePlayed = useCallback(
+    (ep: Episode) => {
+      const nextPlayed = !(ep.playback_state?.played ?? false);
+      const state: PlaybackState = {
+        episode_id: ep.id,
+        position_sec: nextPlayed ? ep.duration_sec : 0,
+        duration_sec: ep.duration_sec,
+        played: nextPlayed,
+        updated_at: new Date().toISOString(),
+      };
+      queuePendingPlayback(state);
+      handleProgressSync(state, true);
+    },
+    [handleProgressSync],
+  );
+
+  const handleAddAdSegment = useCallback(
+    async (ep: Episode, startSec: number, endSec: number, label: string) => {
+      const created = await client.createSegment(ep.id, {
+        start_sec: startSec,
+        end_sec: endSec,
+        kind: 'ad',
+        label,
+      });
+      setEpisodesById((prev) => {
+        const cur = prev[ep.id];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [ep.id]: { ...cur, segments: [...(cur.segments ?? []), created] },
+        };
+      });
+    },
+    [client],
+  );
+
+  const handleUpdatePrefs = useCallback((next: UserPrefs) => {
+    setPrefs(next);
+    savePrefs(next);
+  }, []);
+
+  if (!session) {
+    return (
+      <AuthView
+        onAuthenticated={(s) => {
+          saveSession(s);
+          setSession(s);
+        }}
+      />
+    );
+  }
+
+  const selectedPodcast = selectedPodcastId ? podcastsById[selectedPodcastId] ?? null : null;
+  const selectedEpisodes = selectedPodcastId
+    ? Object.values(episodesById)
+        .filter((e) => e.podcast_id === selectedPodcastId)
+        .sort((a, b) => b.published_at.localeCompare(a.published_at))
+    : [];
+
+  return (
+    <PlayerProvider
+      client={client}
+      episodesById={episodesById}
+      autoSkipAds={prefs.autoSkipAds}
+      initialRate={prefs.playbackRate}
+      onPlaybackRateChange={(rate) => handleUpdatePrefs({ ...prefs, playbackRate: rate })}
+      onProgressSync={handleProgressSync}
+      onEpisodeEnded={handleEpisodeEnded}
+    >
+      <div className="flex h-screen flex-col bg-zinc-950 text-zinc-100">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Sidebar */}
+          <aside className="hidden w-56 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950 p-4 md:flex">
+            <div className="mb-6 flex items-center gap-2.5 px-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                <Headphones className="h-4 w-4" />
+              </div>
+              <span className="text-base font-semibold tracking-tight text-white">Foonpod</span>
+            </div>
+
+            <nav className="space-y-1">
+              {(
+                [
+                  { id: 'library', label: 'Library', icon: Library },
+                  { id: 'queue', label: `Up Next (${queueIds.length})`, icon: ListMusic },
+                  { id: 'discover', label: 'Discover', icon: Compass },
+                  { id: 'settings', label: 'Settings', icon: Settings },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id && !selectedPodcast;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPodcastId(null);
+                      setTab(item.id);
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                      active
+                        ? 'bg-indigo-600/15 text-indigo-300'
+                        : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="mt-auto rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-3 text-xs text-zinc-400">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-zinc-200">{session.user.username}</span>
+                <button
+                  type="button"
+                  onClick={() => void syncWithServer(false)}
+                  title="Sync now"
+                  className="text-zinc-400 hover:text-white"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              <div className="mt-1 text-[11px] text-zinc-500">
+                {lastSyncedAt
+                  ? `Synced ${new Date(lastSyncedAt).toLocaleTimeString()}`
+                  : 'Syncing...'}
+              </div>
+            </div>
+          </aside>
+
+          {/* Main Content */}
+          <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+            {/* Mobile Nav */}
+            <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1 md:hidden">
+              {(['library', 'queue', 'discover', 'settings'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => {
+                    setSelectedPodcastId(null);
+                    setTab(t);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize ${
+                    tab === t && !selectedPodcast
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-zinc-900 text-zinc-400'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            <div className="mx-auto max-w-6xl">
+              {selectedPodcast ? (
+                <PodcastDetailPage
+                  podcast={selectedPodcast}
+                  episodes={selectedEpisodes}
+                  downloadedIds={downloadedIds}
+                  downloadProgress={downloadProgress}
+                  queueIds={queueIds}
+                  refreshing={refreshingPodcast}
+                  onBack={() => setSelectedPodcastId(null)}
+                  onRefresh={async () => {
+                    setRefreshingPodcast(true);
+                    try {
+                      await client.refreshPodcast(selectedPodcast.id);
+                      const eps = await client.listEpisodes(selectedPodcast.id);
+                      setEpisodesById((prev) => {
+                        const next = { ...prev };
+                        for (const ep of eps) next[ep.id] = ep;
+                        return next;
+                      });
+                    } finally {
+                      setRefreshingPodcast(false);
+                    }
+                  }}
+                  onUnsubscribe={async () => {
+                    await client.unsubscribePodcast(selectedPodcast.id);
+                    setSelectedPodcastId(null);
+                    await syncWithServer(true);
+                  }}
+                  onDownload={(ep) => void handleDownload(ep)}
+                  onRemoveDownload={(id) => void handleRemoveDownload(id)}
+                  onTogglePlayed={handleTogglePlayed}
+                  onAddToQueue={handleAddToQueue}
+                  onAddAdSegment={handleAddAdSegment}
+                />
+              ) : tab === 'library' ? (
+                <LibraryPage
+                  podcasts={podcasts}
+                  syncing={syncing}
+                  onSelectPodcast={(p) => setSelectedPodcastId(p.id)}
+                  onGoDiscover={() => setTab('discover')}
+                  onSyncNow={() => void syncWithServer(false)}
+                />
+              ) : tab === 'queue' ? (
+                <QueuePage
+                  queueIds={queueIds}
+                  episodesById={episodesById}
+                  podcastsById={podcastsById}
+                  onUpdateQueue={handleUpdateQueue}
+                />
+              ) : tab === 'discover' ? (
+                <DiscoverPage
+                  client={client}
+                  subscribedUrls={subscribedUrls}
+                  onSubscribed={() => syncWithServer(true)}
+                />
+              ) : (
+                <SettingsPage
+                  session={session}
+                  prefs={prefs}
+                  downloadedCount={downloadedIds.size}
+                  lastSyncedAt={lastSyncedAt}
+                  onUpdatePrefs={handleUpdatePrefs}
+                  onExportOPML={async () => {
+                    const xml = await client.exportOPML();
+                    const blob = new Blob([xml], { type: 'application/xml' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'foonpod-subscriptions.opml';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  onClearDownloads={async () => {
+                    await clearAllDownloadedAudio();
+                    setDownloadedIds(new Set());
+                  }}
+                  onSignOut={handleSignOut}
+                />
+              )}
+            </div>
+          </main>
+        </div>
+
+        <PlayerBar />
+      </div>
+    </PlayerProvider>
+  );
+}
+export default App;

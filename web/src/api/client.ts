@@ -1,0 +1,180 @@
+import type {
+  AuthSession,
+  Episode,
+  EpisodeSegment,
+  PlaybackState,
+  Podcast,
+  SearchResult,
+  SyncResponse,
+} from '../types';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class FoonpodClient {
+  private baseUrl: string;
+  private token: string | null;
+
+  constructor(baseUrl = '', token: string | null = null) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.token = token;
+  }
+
+  setSession(session: AuthSession | null) {
+    this.baseUrl = (session?.serverUrl ?? '').replace(/\/+$/, '');
+    this.token = session?.token ?? null;
+  }
+
+  streamUrl(episodeId: string): string {
+    const tokenParam = this.token ? `?token=${encodeURIComponent(this.token)}` : '';
+    return `${this.baseUrl}/api/v1/episodes/${encodeURIComponent(episodeId)}/stream${tokenParam}`;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (this.token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${this.token}`);
+    }
+    if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    const res = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    const text = await res.text();
+    let data: unknown = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+    if (!res.ok) {
+      const msg =
+        typeof data === 'object' && data !== null && 'error' in data
+          ? String((data as { error: unknown }).error)
+          : `HTTP ${res.status}`;
+      throw new ApiError(res.status, msg);
+    }
+    return data as T;
+  }
+
+  async authStatus(): Promise<{ needs_setup: boolean; allow_registration: boolean }> {
+    return this.request('/api/v1/auth/status');
+  }
+
+  async register(username: string, password: string, deviceName: string) {
+    return this.request<{ token: string; device_id: string; user: AuthSession['user'] }>(
+      '/api/v1/auth/register',
+      {
+        method: 'POST',
+        body: JSON.stringify({ username, password, device_name: deviceName, platform: 'web' }),
+      },
+    );
+  }
+
+  async login(username: string, password: string, deviceName: string) {
+    return this.request<{ token: string; device_id: string; user: AuthSession['user'] }>(
+      '/api/v1/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ username, password, device_name: deviceName, platform: 'web' }),
+      },
+    );
+  }
+
+  async listPodcasts(): Promise<Podcast[]> {
+    const res = await this.request<{ podcasts: Podcast[] }>('/api/v1/podcasts');
+    return res.podcasts ?? [];
+  }
+
+  async subscribePodcast(feedUrl: string): Promise<{ podcast: Podcast; episodes_found: number }> {
+    return this.request('/api/v1/podcasts', {
+      method: 'POST',
+      body: JSON.stringify({ feed_url: feedUrl }),
+    });
+  }
+
+  async unsubscribePodcast(podcastId: string): Promise<void> {
+    await this.request(`/api/v1/podcasts/${encodeURIComponent(podcastId)}`, { method: 'DELETE' });
+  }
+
+  async refreshPodcast(podcastId: string): Promise<{ not_modified: boolean; episodes_found: number }> {
+    return this.request(`/api/v1/podcasts/${encodeURIComponent(podcastId)}/refresh`, {
+      method: 'POST',
+    });
+  }
+
+  async listEpisodes(podcastId: string, limit = 150, offset = 0): Promise<Episode[]> {
+    const res = await this.request<{ episodes: Episode[] }>(
+      `/api/v1/podcasts/${encodeURIComponent(podcastId)}/episodes?limit=${limit}&offset=${offset}`,
+    );
+    return res.episodes ?? [];
+  }
+
+  async searchPodcasts(query: string): Promise<SearchResult[]> {
+    const res = await this.request<{ results: SearchResult[] }>(
+      `/api/v1/search?q=${encodeURIComponent(query)}`,
+    );
+    return res.results ?? [];
+  }
+
+  async importOPML(xmlText: string): Promise<{ total: number; imported: number; failed?: string[] }> {
+    return this.request('/api/v1/opml/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/xml' },
+      body: xmlText,
+    });
+  }
+
+  async exportOPML(): Promise<string> {
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await fetch(`${this.baseUrl}/api/v1/opml/export`, { headers });
+    if (!res.ok) throw new ApiError(res.status, 'Failed to export OPML');
+    return res.text();
+  }
+
+  async sync(payload: {
+    since?: string;
+    playback_updates?: PlaybackState[];
+    queue_update?: { episode_ids: string[]; updated_at: string } | null;
+  }): Promise<SyncResponse> {
+    return this.request('/api/v1/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateEpisodeState(episodeId: string, state: Omit<PlaybackState, 'episode_id'>) {
+    return this.request<{ applied: boolean; playback_state: PlaybackState }>(
+      `/api/v1/episodes/${encodeURIComponent(episodeId)}/state`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(state),
+      },
+    );
+  }
+
+  async createSegment(
+    episodeId: string,
+    segment: { start_sec: number; end_sec: number; kind: string; label: string },
+  ): Promise<EpisodeSegment> {
+    const res = await this.request<{ segment: EpisodeSegment }>(
+      `/api/v1/episodes/${encodeURIComponent(episodeId)}/segments`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...segment, source: 'manual', confidence: 1.0 }),
+      },
+    );
+    return res.segment;
+  }
+}

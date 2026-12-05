@@ -1,0 +1,230 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/foonpod/foonpod/server/internal/auth"
+	"github.com/foonpod/foonpod/server/internal/db"
+	"github.com/foonpod/foonpod/server/internal/feed"
+)
+
+func setupTestServer(t *testing.T) (*Server, http.Handler) {
+	t.Helper()
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open in-memory db: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv := &Server{
+		Store: store,
+		Auth:  &auth.Service{Store: store, AllowRegistration: false},
+		Feed:  feed.NewService(store),
+	}
+	return srv, srv.Router()
+}
+
+func doJSON(t *testing.T, h http.Handler, method, path, token string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatalf("encode body: %v", err)
+		}
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestEndToEndSyncAndSegments(t *testing.T) {
+	_, router := setupTestServer(t)
+
+	// Fake podcast RSS + audio server
+	audioData := []byte("0123456789abcdefghijklmnopqrstuvwxyz")
+	var rssServer *httptest.Server
+	rssServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/feed.xml":
+			if r.Header.Get("If-None-Match") == `"v1"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"v1"`)
+			w.Header().Set("Content-Type", "application/rss+xml")
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>Local Test Pod</title>
+  <item>
+    <guid>g1</guid>
+    <title>Pilot</title>
+    <enclosure url="` + rssServer.URL + `/ep1.mp3" length="36" type="audio/mpeg" />
+  </item>
+</channel></rss>`))
+		case "/ep1.mp3":
+			w.Header().Set("Content-Type", "audio/mpeg")
+			http.ServeContent(w, r, "ep1.mp3", time.Now(), bytes.NewReader(audioData))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer rssServer.Close()
+
+	// 1. Register first user (Desktop device)
+	rec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+		"username":    "alice",
+		"password":    "supersecret",
+		"device_name": "Linux Desktop",
+		"platform":    "web",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("register failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var regResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &regResp)
+
+	// Second registration should be blocked when AllowRegistration=false
+	rec2 := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+		"username": "bob",
+		"password": "supersecret",
+	})
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("expected second registration to be rejected, got %d", rec2.Code)
+	}
+
+	// Login from a second device (Android)
+	loginRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/login", "", map[string]string{
+		"username":    "alice",
+		"password":    "supersecret",
+		"device_name": "Pixel 9",
+		"platform":    "android",
+	})
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	var androidAuth struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &androidAuth)
+
+	// 2. Subscribe to podcast
+	subRec := doJSON(t, router, http.MethodPost, "/api/v1/podcasts", regResp.Token, map[string]string{
+		"feed_url": rssServer.URL + "/feed.xml",
+	})
+	if subRec.Code != http.StatusCreated {
+		t.Fatalf("subscribe failed: %d %s", subRec.Code, subRec.Body.String())
+	}
+	var subResp struct {
+		Podcast db.Podcast `json:"podcast"`
+	}
+	_ = json.Unmarshal(subRec.Body.Bytes(), &subResp)
+
+	// Verify 304 Not Modified on refresh
+	refRec := doJSON(t, router, http.MethodPost, "/api/v1/podcasts/"+subResp.Podcast.ID+"/refresh", regResp.Token, nil)
+	if refRec.Code != http.StatusOK {
+		t.Fatalf("refresh failed: %d", refRec.Code)
+	}
+	var refResp struct {
+		NotModified bool `json:"not_modified"`
+	}
+	_ = json.Unmarshal(refRec.Body.Bytes(), &refResp)
+	if !refResp.NotModified {
+		t.Fatalf("expected not_modified=true on second fetch")
+	}
+
+	// List episodes
+	epRec := doJSON(t, router, http.MethodGet, "/api/v1/podcasts/"+subResp.Podcast.ID+"/episodes", regResp.Token, nil)
+	var epResp struct {
+		Episodes []db.Episode `json:"episodes"`
+	}
+	_ = json.Unmarshal(epRec.Body.Bytes(), &epResp)
+	if len(epResp.Episodes) != 1 {
+		t.Fatalf("expected 1 episode, got %d", len(epResp.Episodes))
+	}
+	epID := epResp.Episodes[0].ID
+
+	// 3. Test LWW Sync Conflict Resolution across Desktop & Android
+	tNew := time.Now().UTC()
+	tOld := tNew.Add(-2 * time.Minute)
+
+	// Android pushes newer position (240s) + queue
+	syncAndroid := doJSON(t, router, http.MethodPost, "/api/v1/sync", androidAuth.Token, map[string]any{
+		"playback_updates": []map[string]any{
+			{
+				"episode_id":   epID,
+				"position_sec": 240.5,
+				"duration_sec": 1800,
+				"played":       false,
+				"updated_at":   tNew.Format(time.RFC3339Nano),
+			},
+		},
+		"queue_update": map[string]any{
+			"episode_ids": []string{epID},
+			"updated_at":  tNew.Format(time.RFC3339Nano),
+		},
+	})
+	if syncAndroid.Code != http.StatusOK {
+		t.Fatalf("android sync failed: %d %s", syncAndroid.Code, syncAndroid.Body.String())
+	}
+
+	// Desktop pushes stale position (90s) — must NOT overwrite 240.5s
+	syncDesktop := doJSON(t, router, http.MethodPost, "/api/v1/sync", regResp.Token, map[string]any{
+		"playback_updates": []map[string]any{
+			{
+				"episode_id":   epID,
+				"position_sec": 90.0,
+				"duration_sec": 1800,
+				"played":       false,
+				"updated_at":   tOld.Format(time.RFC3339Nano),
+			},
+		},
+	})
+	if syncDesktop.Code != http.StatusOK {
+		t.Fatalf("desktop sync failed: %d %s", syncDesktop.Code, syncDesktop.Body.String())
+	}
+	var delta db.SyncDeltaResult
+	_ = json.Unmarshal(syncDesktop.Body.Bytes(), &delta)
+	if len(delta.PlaybackStates) != 1 || delta.PlaybackStates[0].PositionSec != 240.5 {
+		t.Fatalf("LWW conflict failed, got playback states: %+v", delta.PlaybackStates)
+	}
+	if len(delta.Queue) != 1 || delta.Queue[0] != epID {
+		t.Fatalf("expected synced queue [%s], got %v", epID, delta.Queue)
+	}
+
+	// 4. Add an ad segment and verify retrieval
+	segRec := doJSON(t, router, http.MethodPost, "/api/v1/episodes/"+epID+"/segments", regResp.Token, map[string]any{
+		"start_sec":  30,
+		"end_sec":    75,
+		"kind":       "ad",
+		"label":      "Sponsor read",
+		"source":     "manual",
+		"confidence": 1.0,
+	})
+	if segRec.Code != http.StatusCreated {
+		t.Fatalf("create segment failed: %d %s", segRec.Code, segRec.Body.String())
+	}
+
+	// 5. Verify Range-aware CORS audio stream proxy (via query token)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/episodes/"+epID+"/stream?token="+regResp.Token, nil)
+	req.Header.Set("Range", "bytes=0-9")
+	streamRec := httptest.NewRecorder()
+	router.ServeHTTP(streamRec, req)
+	if streamRec.Code != http.StatusPartialContent {
+		t.Fatalf("expected 206 Partial Content, got %d", streamRec.Code)
+	}
+	if streamRec.Body.String() != "0123456789" {
+		t.Fatalf("unexpected range body: %q", streamRec.Body.String())
+	}
+}

@@ -1,0 +1,119 @@
+import { Download, HardDrive, LogOut, Scissors, Trash2 } from 'lucide-react';
+import type { AuthSession } from '../types';
+import type { UserPrefs } from '../storage/offlineStore';
+
+export function SettingsPage({
+  session,
+  prefs,
+  downloadedCount,
+  lastSyncedAt,
+  onUpdatePrefs,
+  onExportOPML,
+  onClearDownloads,
+  onSignOut,
+}: {
+  session: AuthSession;
+  prefs: UserPrefs;
+  downloadedCount: number;
+  lastSyncedAt: string | null;
+  onUpdatePrefs: (next: UserPrefs) => void;
+  onExportOPML: () => void;
+  onClearDownloads: () => void;
+  onSignOut: () => void;
+}) {
+  return (
+    <div className="max-w-2xl space-y-6">
+      <div>
+        <h2 className="text-2xl font-semibold tracking-tight text-white">Settings</h2>
+        <p className="text-sm text-zinc-400">Sync account, playback preferences, and local storage</p>
+      </div>
+
+      {/* Account & Sync */}
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
+        <div className="text-sm font-medium text-white">Sync Account</div>
+        <div className="grid gap-1 text-xs text-zinc-400">
+          <div>
+            User: <span className="text-zinc-200">{session.user.username}</span>
+          </div>
+          <div>
+            Device ID: <span className="font-mono text-zinc-300">{session.deviceId}</span>
+          </div>
+          <div>
+            Server:{' '}
+            <span className="font-mono text-zinc-300">
+              {session.serverUrl || window.location.origin}
+            </span>
+          </div>
+          <div>
+            Last synced:{' '}
+            <span className="text-zinc-300">
+              {lastSyncedAt ? new Date(lastSyncedAt).toLocaleTimeString() : 'Not yet'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Ad Skip Preference */}
+      <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+        <div className="flex items-start gap-3">
+          <Scissors className="mt-0.5 h-5 w-5 text-amber-400" />
+          <div>
+            <div className="text-sm font-medium text-white">Auto-skip ad segments</div>
+            <p className="text-xs text-zinc-400">
+              Automatically jump past marked or detected ad segments during playback (with Undo).
+            </p>
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          checked={prefs.autoSkipAds}
+          onChange={(e) => onUpdatePrefs({ ...prefs, autoSkipAds: e.target.checked })}
+          className="h-4 w-4 accent-indigo-600"
+        />
+      </div>
+
+      {/* Local Storage */}
+      <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+        <div className="flex items-start gap-3">
+          <HardDrive className="mt-0.5 h-5 w-5 text-emerald-400" />
+          <div>
+            <div className="text-sm font-medium text-white">Local Offline Audio</div>
+            <p className="text-xs text-zinc-400">
+              {downloadedCount} downloaded {downloadedCount === 1 ? 'episode' : 'episodes'} cached on
+              this device.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={downloadedCount === 0}
+          onClick={onClearDownloads}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:border-red-500/50 hover:text-red-300 disabled:opacity-40"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          Clear Cache
+        </button>
+      </div>
+
+      {/* OPML Export & Sign Out */}
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={onExportOPML}
+          className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+        >
+          <Download className="h-4 w-4" />
+          Export OPML
+        </button>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="inline-flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20"
+        >
+          <LogOut className="h-4 w-4" />
+          Sign Out
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,119 @@
+package dev.foonly.foonpod.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "foonpod_prefs")
+
+data class UserSession(
+    val serverUrl: String,
+    val token: String,
+    val deviceId: String,
+    val username: String
+)
+
+data class AppPrefs(
+    val autoSkipAds: Boolean = true,
+    val autoDownloadQueueWifi: Boolean = true,
+    val playbackSpeed: Float = 1.0f,
+    val lastSyncedAt: String = ""
+)
+
+class PrefsStore(private val context: Context) {
+    private object Keys {
+        val SERVER_URL = stringPreferencesKey("server_url")
+        val TOKEN = stringPreferencesKey("token")
+        val DEVICE_ID = stringPreferencesKey("device_id")
+        val USERNAME = stringPreferencesKey("username")
+        val SYNC_CURSOR = stringPreferencesKey("sync_cursor")
+        val PENDING_QUEUE_UPDATED_AT = stringPreferencesKey("pending_queue_updated_at")
+        val AUTO_SKIP_ADS = booleanPreferencesKey("auto_skip_ads")
+        val AUTO_DOWNLOAD_QUEUE_WIFI = booleanPreferencesKey("auto_download_queue_wifi")
+        val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val LAST_SYNCED_AT = stringPreferencesKey("last_synced_at")
+    }
+
+    val sessionFlow: Flow<UserSession?> = context.dataStore.data.map { p ->
+        val token = p[Keys.TOKEN].orEmpty()
+        val serverUrl = p[Keys.SERVER_URL].orEmpty()
+        if (token.isBlank() || serverUrl.isBlank()) null
+        else UserSession(
+            serverUrl = serverUrl,
+            token = token,
+            deviceId = p[Keys.DEVICE_ID].orEmpty(),
+            username = p[Keys.USERNAME].orEmpty()
+        )
+    }
+
+    val prefsFlow: Flow<AppPrefs> = context.dataStore.data.map { p ->
+        AppPrefs(
+            autoSkipAds = p[Keys.AUTO_SKIP_ADS] ?: true,
+            autoDownloadQueueWifi = p[Keys.AUTO_DOWNLOAD_QUEUE_WIFI] ?: true,
+            playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: 1.0f,
+            lastSyncedAt = p[Keys.LAST_SYNCED_AT].orEmpty()
+        )
+    }
+
+    suspend fun getSession(): UserSession? = sessionFlow.first()
+
+    suspend fun saveSession(session: UserSession) {
+        context.dataStore.edit { p ->
+            p[Keys.SERVER_URL] = session.serverUrl.trimEnd('/')
+            p[Keys.TOKEN] = session.token
+            p[Keys.DEVICE_ID] = session.deviceId
+            p[Keys.USERNAME] = session.username
+            p[Keys.SYNC_CURSOR] = ""
+        }
+    }
+
+    suspend fun clearSession() {
+        context.dataStore.edit { p ->
+            p.remove(Keys.TOKEN)
+            p.remove(Keys.DEVICE_ID)
+            p.remove(Keys.USERNAME)
+            p.remove(Keys.SYNC_CURSOR)
+            p.remove(Keys.PENDING_QUEUE_UPDATED_AT)
+            p.remove(Keys.LAST_SYNCED_AT)
+        }
+    }
+
+    suspend fun getSyncCursor(): String = context.dataStore.data.first()[Keys.SYNC_CURSOR].orEmpty()
+
+    suspend fun saveSyncCursor(cursor: String) {
+        context.dataStore.edit { p ->
+            p[Keys.SYNC_CURSOR] = cursor
+            p[Keys.LAST_SYNCED_AT] = cursor
+        }
+    }
+
+    suspend fun getPendingQueueUpdatedAt(): String? =
+        context.dataStore.data.first()[Keys.PENDING_QUEUE_UPDATED_AT]?.takeIf { it.isNotBlank() }
+
+    suspend fun setPendingQueueUpdatedAt(ts: String?) {
+        context.dataStore.edit { p ->
+            if (ts == null) p.remove(Keys.PENDING_QUEUE_UPDATED_AT)
+            else p[Keys.PENDING_QUEUE_UPDATED_AT] = ts
+        }
+    }
+
+    suspend fun setAutoSkipAds(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_SKIP_ADS] = enabled }
+    }
+
+    suspend fun setAutoDownloadQueueWifi(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_DOWNLOAD_QUEUE_WIFI] = enabled }
+    }
+
+    suspend fun setPlaybackSpeed(speed: Float) {
+        context.dataStore.edit { it[Keys.PLAYBACK_SPEED] = speed }
+    }
+
+    suspend fun getPrefs(): AppPrefs = prefsFlow.first()
+}

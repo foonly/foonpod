@@ -1,0 +1,30 @@
+# Binaries & build outputs
+bin/
+/dist/
+*.db
+*.db-shm
+*.db-wal
+server/foonpod
+server/internal/webui/dist/*
+!server/internal/webui/dist/.gitkeep
+
+# Node / pnpm
+node_modules/
+web/dist/
+web/.vite/
+
+# Environment & local config
+.env
+.env.local
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# OS / Editor
+.DS_Store
+*.swp
+.idea/
+.vscode/

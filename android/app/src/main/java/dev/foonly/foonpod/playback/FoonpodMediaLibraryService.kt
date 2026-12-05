@@ -1,0 +1,360 @@
+package dev.foonly.foonpod.playback
+
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import dev.foonly.foonpod.FoonpodApp
+import dev.foonly.foonpod.R
+import dev.foonly.foonpod.data.FoonpodRepository
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.time.Instant
+import kotlin.math.abs
+
+@OptIn(UnstableApi::class)
+class FoonpodMediaLibraryService : MediaLibraryService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var repository: FoonpodRepository
+    private lateinit var player: ExoPlayer
+    private var mediaLibrarySession: MediaLibrarySession? = null
+    private val adSkipper = AdSegmentSkipper()
+    private var remoteStateObserverJob: Job? = null
+    private var lastLocalUpdatedAt: String = ""
+
+    private val cmdRewind15 = SessionCommand(ACTION_REWIND_15, Bundle.EMPTY)
+    private val cmdForward30 = SessionCommand(ACTION_FORWARD_30, Bundle.EMPTY)
+    private val cmdCycleSpeed = SessionCommand(ACTION_CYCLE_SPEED, Bundle.EMPTY)
+
+    override fun onCreate() {
+        super.onCreate()
+        repository = (application as FoonpodApp).repository
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+            .build()
+
+        player = ExoPlayer.Builder(this)
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setSeekBackIncrementMs(15_000L)
+            .setSeekForwardIncrementMs(30_000L)
+            .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) {
+                    persistCurrentPosition(played = false, triggerSync = true)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    val epId = currentEpisodeId()
+                    persistCurrentPosition(played = true, triggerSync = true)
+                    if (epId != null) {
+                        serviceScope.launch { repository.removeFromQueue(epId) }
+                    }
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val epId = mediaItem?.mediaId?.let(AutoBrowseTree::extractEpisodeId)
+                adSkipper.resetForEpisode(epId)
+                observeRemotePositionForEpisode(epId)
+            }
+        })
+
+        // Apply saved playback speed
+        serviceScope.launch {
+            val prefs = repository.prefs.getPrefs()
+            player.setPlaybackSpeed(prefs.playbackSpeed)
+        }
+
+        val customButtons = buildCustomButtons()
+        mediaLibrarySession = MediaLibrarySession.Builder(this, player, LibraryCallback())
+            .setCustomLayout(customButtons)
+            .build()
+
+        startPlaybackMonitorLoop()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
+        mediaLibrarySession
+
+    override fun onDestroy() {
+        persistCurrentPosition(played = false, triggerSync = true)
+        mediaLibrarySession?.release()
+        mediaLibrarySession = null
+        player.release()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun buildCustomButtons(): ImmutableList<CommandButton> = ImmutableList.of(
+        CommandButton.Builder()
+            .setDisplayName("Back 15s")
+            .setIconResId(R.drawable.ic_replay_15)
+            .setSessionCommand(cmdRewind15)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName("Forward 30s")
+            .setIconResId(R.drawable.ic_forward_30)
+            .setSessionCommand(cmdForward30)
+            .build(),
+        CommandButton.Builder()
+            .setDisplayName("Speed")
+            .setIconResId(R.drawable.ic_speed)
+            .setSessionCommand(cmdCycleSpeed)
+            .build()
+    )
+
+    private fun startPlaybackMonitorLoop() {
+        serviceScope.launch {
+            var ticks = 0
+            while (isActive) {
+                delay(500L)
+                if (!player.isPlaying) continue
+                val epId = currentEpisodeId() ?: continue
+
+                // Check ad-segment auto-skip
+                val prefs = repository.prefs.getPrefs()
+                if (prefs.autoSkipAds) {
+                    val segments = repository.dao.getSegmentsForEpisode(epId)
+                    val targetMs = adSkipper.findSkipTargetMs(
+                        episodeId = epId,
+                        positionMs = player.currentPosition,
+                        segments = segments,
+                        autoSkipEnabled = true
+                    )
+                    if (targetMs != null) {
+                        player.seekTo(targetMs)
+                    }
+                }
+
+                // Persist progress every 15 seconds while playing
+                ticks++
+                if (ticks >= 30) {
+                    ticks = 0
+                    persistCurrentPosition(played = false, triggerSync = false)
+                }
+            }
+        }
+    }
+
+    private fun currentEpisodeId(): String? =
+        player.currentMediaItem?.mediaId?.let(AutoBrowseTree::extractEpisodeId)
+
+    private fun observeRemotePositionForEpisode(episodeId: String?) {
+        remoteStateObserverJob?.cancel()
+        lastLocalUpdatedAt = ""
+        if (episodeId == null) return
+        remoteStateObserverJob = serviceScope.launch {
+            repository.dao.observePlaybackState(episodeId).collect { state ->
+                if (state == null || player.isPlaying) return@collect
+                if (currentEpisodeId() != episodeId) return@collect
+                val remoteInstant = runCatching { Instant.parse(state.updatedAt) }.getOrNull() ?: return@collect
+                val localInstant = runCatching { Instant.parse(lastLocalUpdatedAt) }.getOrNull()
+                if (localInstant == null || remoteInstant.isAfter(localInstant)) {
+                    lastLocalUpdatedAt = state.updatedAt
+                    val targetMs = if (state.played) 0L else (state.positionSec * 1000.0).toLong()
+                    if (abs(player.currentPosition - targetMs) > 1500L) {
+                        player.seekTo(targetMs)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistCurrentPosition(played: Boolean, triggerSync: Boolean) {
+        val epId = currentEpisodeId() ?: return
+        val durMs = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+        val posMs = if (played && durMs > 0) durMs else player.currentPosition.coerceAtLeast(0L)
+        lastLocalUpdatedAt = Instant.now().toString()
+        serviceScope.launch {
+            repository.savePlaybackProgress(
+                episodeId = epId,
+                positionSec = posMs / 1000.0,
+                durationSec = durMs / 1000.0,
+                played = played,
+                triggerSync = triggerSync
+            )
+        }
+    }
+
+    private inner class LibraryCallback : MediaLibrarySession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon()
+                .add(cmdRewind15)
+                .add(cmdForward30)
+                .add(cmdCycleSpeed)
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                ACTION_REWIND_15 -> {
+                    player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L))
+                    persistCurrentPosition(played = false, triggerSync = true)
+                }
+                ACTION_FORWARD_30 -> {
+                    val maxDur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                    player.seekTo((player.currentPosition + 30_000L).coerceAtMost(maxDur))
+                    persistCurrentPosition(played = false, triggerSync = true)
+                }
+                ACTION_CYCLE_SPEED -> {
+                    val speeds = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                    val cur = player.playbackParameters.speed
+                    val next = speeds.firstOrNull { it > cur + 0.05f } ?: speeds.first()
+                    player.setPlaybackSpeed(next)
+                    serviceScope.launch { repository.prefs.setPlaybackSpeed(next) }
+                }
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(AutoBrowseTree.rootItem(), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = serviceScope.future {
+            val items: List<MediaItem> = when {
+                parentId == AutoBrowseTree.ROOT_ID -> AutoBrowseTree.topLevelTabs()
+                parentId == AutoBrowseTree.TAB_QUEUE ->
+                    repository.dao.getQueueEpisodes().map(AutoBrowseTree::episodeItem)
+                parentId == AutoBrowseTree.TAB_IN_PROGRESS ->
+                    repository.dao.getInProgressEpisodes().map(AutoBrowseTree::episodeItem)
+                parentId == AutoBrowseTree.TAB_SUBSCRIPTIONS ->
+                    repository.dao.getSubscribedPodcasts().map(AutoBrowseTree::podcastItem)
+                parentId == AutoBrowseTree.TAB_DOWNLOADS ->
+                    repository.dao.getDownloadedEpisodes().map(AutoBrowseTree::episodeItem)
+                parentId.startsWith(AutoBrowseTree.PODCAST_PREFIX) -> {
+                    val podcastId = AutoBrowseTree.extractPodcastId(parentId)
+                    repository.dao.getPodcastEpisodes(podcastId).map(AutoBrowseTree::episodeItem)
+                }
+                else -> emptyList()
+            }
+            LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> = serviceScope.future {
+            val item = when {
+                mediaId.startsWith(AutoBrowseTree.EPISODE_PREFIX) -> {
+                    val epId = AutoBrowseTree.extractEpisodeId(mediaId)
+                    repository.dao.getEpisodeWithDetails(epId)?.let(AutoBrowseTree::episodeItem)
+                }
+                mediaId.startsWith(AutoBrowseTree.PODCAST_PREFIX) -> {
+                    val podId = AutoBrowseTree.extractPodcastId(mediaId)
+                    repository.dao.getPodcast(podId)?.let(AutoBrowseTree::podcastItem)
+                }
+                else -> null
+            }
+            if (item != null) LibraryResult.ofItem(item, null)
+            else LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>
+        ): ListenableFuture<List<MediaItem>> = serviceScope.future {
+            val resolved = mediaItems.mapNotNull { req ->
+                val epId = AutoBrowseTree.extractEpisodeId(req.mediaId)
+                val details = repository.dao.getEpisodeWithDetails(epId) ?: return@mapNotNull null
+                AutoBrowseTree.episodeItem(details)
+            }
+            // Schedule resume seek for the first item if it has saved progress
+            resolved.firstOrNull()?.let { first ->
+                val epId = AutoBrowseTree.extractEpisodeId(first.mediaId)
+                val details = repository.dao.getEpisodeWithDetails(epId)
+                val resumeMs = ((details?.resumePositionSec ?: 0.0) * 1000.0).toLong()
+                if (resumeMs > 2000L) {
+                    serviceScope.launch {
+                        delay(250L)
+                        if (currentEpisodeId() == epId && player.currentPosition < 2000L) {
+                            player.seekTo(resumeMs)
+                        }
+                    }
+                }
+            }
+            resolved
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> = serviceScope.future {
+            val matches = repository.dao.searchLocalEpisodes(query)
+            session.notifySearchResultChanged(browser, query, matches.size, params)
+            LibraryResult.ofVoid(params)
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = serviceScope.future {
+            val matches = repository.dao.searchLocalEpisodes(query).map(AutoBrowseTree::episodeItem)
+            LibraryResult.ofItemList(ImmutableList.copyOf(matches), params)
+        }
+    }
+
+    companion object {
+        const val ACTION_REWIND_15 = "dev.foonly.foonpod.REWIND_15"
+        const val ACTION_FORWARD_30 = "dev.foonly.foonpod.FORWARD_30"
+        const val ACTION_CYCLE_SPEED = "dev.foonly.foonpod.CYCLE_SPEED"
+    }
+}

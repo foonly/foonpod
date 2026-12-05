@@ -1,0 +1,248 @@
+openapi: 3.1.0
+info:
+  title: Foonpod API
+  version: 1.0.0
+  description: >
+    Centralized podcast metadata, subscription, playback state, queue, and
+    skip-segment sync API for Foonpod Web/Desktop and Android clients.
+servers:
+  - url: /api/v1
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    AuthRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string }
+        device_name: { type: string }
+        platform: { type: string, enum: [web, android, linux, other] }
+    AuthResponse:
+      type: object
+      properties:
+        token: { type: string }
+        device_id: { type: string }
+        user:
+          type: object
+          properties:
+            id: { type: string }
+            username: { type: string }
+    Podcast:
+      type: object
+      properties:
+        id: { type: string }
+        feed_url: { type: string }
+        title: { type: string }
+        author: { type: string }
+        description: { type: string }
+        image_url: { type: string }
+        last_fetched_at: { type: string, nullable: true }
+        subscribed_at: { type: string }
+        unsubscribed_at: { type: string, nullable: true }
+        updated_at: { type: string }
+    Episode:
+      type: object
+      properties:
+        id: { type: string }
+        podcast_id: { type: string }
+        guid: { type: string }
+        title: { type: string }
+        description: { type: string }
+        audio_url: { type: string }
+        audio_mime: { type: string }
+        audio_bytes: { type: integer }
+        duration_sec: { type: integer }
+        image_url: { type: string }
+        published_at: { type: string }
+        playback_state: { $ref: '#/components/schemas/PlaybackState' }
+        segments:
+          type: array
+          items: { $ref: '#/components/schemas/EpisodeSegment' }
+    PlaybackState:
+      type: object
+      properties:
+        episode_id: { type: string }
+        position_sec: { type: number }
+        duration_sec: { type: number }
+        played: { type: boolean }
+        updated_at: { type: string }
+        updated_by_device_id: { type: string }
+    EpisodeSegment:
+      type: object
+      properties:
+        id: { type: string }
+        episode_id: { type: string }
+        start_sec: { type: number }
+        end_sec: { type: number }
+        kind: { type: string, enum: [ad, intro, outro, chapter] }
+        label: { type: string }
+        source: { type: string, enum: [chapter, manual, auto] }
+        confidence: { type: number }
+        created_at: { type: string }
+    SyncRequest:
+      type: object
+      properties:
+        since: { type: string, nullable: true }
+        playback_updates:
+          type: array
+          items:
+            type: object
+            required: [episode_id, position_sec, played, updated_at]
+            properties:
+              episode_id: { type: string }
+              position_sec: { type: number }
+              duration_sec: { type: number }
+              played: { type: boolean }
+              updated_at: { type: string }
+        queue_update:
+          type: object
+          nullable: true
+          properties:
+            episode_ids:
+              type: array
+              items: { type: string }
+            updated_at: { type: string }
+    SyncResponse:
+      type: object
+      properties:
+        server_time: { type: string }
+        podcasts:
+          type: array
+          items: { $ref: '#/components/schemas/Podcast' }
+        episodes:
+          type: array
+          items: { $ref: '#/components/schemas/Episode' }
+        playback_states:
+          type: array
+          items: { $ref: '#/components/schemas/PlaybackState' }
+        queue:
+          type: array
+          items: { type: string }
+        segments:
+          type: array
+          items: { $ref: '#/components/schemas/EpisodeSegment' }
+security:
+  - BearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      summary: Health check
+      responses:
+        '200': { description: OK }
+  /auth/status:
+    get:
+      security: []
+      summary: Check whether initial user setup is required
+      responses:
+        '200': { description: Auth bootstrap status }
+  /auth/register:
+    post:
+      security: []
+      summary: Create account (allowed on first run or when registration is enabled)
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthRequest' }
+      responses:
+        '201': { description: Authenticated }
+  /auth/login:
+    post:
+      security: []
+      summary: Authenticate and mint a device bearer token
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthRequest' }
+      responses:
+        '200': { description: Authenticated }
+  /auth/me:
+    get:
+      summary: Get current authenticated user and device
+      responses:
+        '200': { description: Current user }
+  /podcasts:
+    get:
+      summary: List subscribed podcasts
+      responses:
+        '200': { description: List of podcasts }
+    post:
+      summary: Subscribe to a podcast by RSS feed URL
+      responses:
+        '201': { description: Subscribed podcast }
+  /podcasts/{id}:
+    delete:
+      summary: Unsubscribe from a podcast (soft-delete for sync)
+      responses:
+        '204': { description: Unsubscribed }
+  /podcasts/{id}/refresh:
+    post:
+      summary: Force refresh a podcast RSS feed
+      responses:
+        '200': { description: Refreshed }
+  /podcasts/{id}/episodes:
+    get:
+      summary: List episodes for a podcast with playback state
+      responses:
+        '200': { description: Episodes }
+  /search:
+    get:
+      summary: Search podcasts via iTunes Search API
+      responses:
+        '200': { description: Search results }
+  /opml/import:
+    post:
+      summary: Import subscriptions from OPML XML
+      responses:
+        '200': { description: Import summary }
+  /opml/export:
+    get:
+      summary: Export subscriptions as OPML XML
+      responses:
+        '200': { description: OPML XML }
+  /sync:
+    post:
+      summary: Bidirectional delta sync for subscriptions, episodes, playback states, queue, and segments
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncRequest' }
+      responses:
+        '200':
+          description: Sync delta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncResponse' }
+  /episodes/{id}/state:
+    put:
+      summary: Update playback state for a single episode (LWW)
+      responses:
+        '200': { description: Updated playback state }
+  /episodes/{id}/stream:
+    get:
+      summary: Range-aware CORS pass-through audio stream proxy
+      responses:
+        '200': { description: Audio stream }
+        '206': { description: Partial audio stream }
+  /episodes/{id}/segments:
+    get:
+      summary: List segments (ads/chapters) for an episode
+      responses:
+        '200': { description: Segments }
+    post:
+      summary: Add a skip segment or chapter marker to an episode
+      responses:
+        '201': { description: Segment created }
+  /queue:
+    get:
+      summary: Get ordered playback queue
+      responses:
+        '200': { description: Queue }
+    put:
+      summary: Replace playback queue order
+      responses:
+        '200': { description: Queue updated }

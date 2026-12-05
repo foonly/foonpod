@@ -1,0 +1,128 @@
+name: Build & Deploy Server
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-server:
+    name: Build Linux amd64 Binary (Embedded Web PWA)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Build Web PWA
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm build
+
+      - name: Embed Web PWA & Build Go Binary
+        run: |
+          rm -rf server/internal/webui/dist/*
+          cp -r web/dist/* server/internal/webui/dist/
+          mkdir -p bin
+          cd server
+          go test ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../bin/foonpod ./cmd/foonpod
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foonpod-linux-amd64
+          path: bin/foonpod
+          retention-days: 14
+
+  deploy:
+    name: Deploy to foonpod.foonly.dev
+    needs: build-server
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: foonpod-linux-amd64
+          path: bin
+
+      - name: Deploy over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$DEPLOY_SSH_KEY" ]; then
+            echo "Skipping deploy: DEPLOY_HOST, DEPLOY_USER, or DEPLOY_SSH_KEY secret not set."
+            exit 0
+          fi
+
+          PORT="${DEPLOY_PORT:-22}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$PORT" "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+          scp -P "$PORT" -i ~/.ssh/deploy_key bin/foonpod "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/foonpod"
+          ssh -p "$PORT" -i ~/.ssh/deploy_key "${DEPLOY_USER}@${DEPLOY_HOST}" '
+            set -e
+            sudo install -m 0755 /tmp/foonpod /usr/local/bin/foonpod
+            rm -f /tmp/foonpod
+            sudo systemctl restart foonpod
+            sleep 1
+            curl -fsS http://127.0.0.1:8080/api/v1/health
+          '
+
+  release:
+    name: Publish GitHub Release
+    needs: build-server
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: foonpod-linux-amd64
+          path: release-assets
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          gradle testDebugUnitTest assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../release-assets/foonpod-android-debug.apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/foonpod
+            release-assets/foonpod-android-debug.apk

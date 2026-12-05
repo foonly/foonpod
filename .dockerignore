@@ -1,0 +1,9 @@
+.git
+bin
+*.db
+*.db-shm
+*.db-wal
+web/node_modules
+web/dist
+server/internal/webui/dist/*
+!server/internal/webui/dist/.gitkeep

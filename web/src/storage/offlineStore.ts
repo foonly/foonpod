@@ -1,0 +1,95 @@
+import type { AuthSession, PlaybackState } from '../types';
+
+const SESSION_KEY = 'foonpod:session';
+const CURSOR_KEY = 'foonpod:sync_cursor';
+const OUTBOX_PLAYBACK_KEY = 'foonpod:outbox_playback';
+const OUTBOX_QUEUE_KEY = 'foonpod:outbox_queue';
+const PREFS_KEY = 'foonpod:prefs';
+
+export interface UserPrefs {
+  autoSkipAds: boolean;
+  playbackRate: number;
+}
+
+const DEFAULT_PREFS: UserPrefs = {
+  autoSkipAds: true,
+  playbackRate: 1.0,
+};
+
+export function loadSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as AuthSession) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session: AuthSession | null) {
+  if (!session) {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(CURSOR_KEY);
+    return;
+  }
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+
+export function loadSyncCursor(): string {
+  return localStorage.getItem(CURSOR_KEY) ?? '';
+}
+
+export function saveSyncCursor(cursor: string) {
+  localStorage.setItem(CURSOR_KEY, cursor);
+}
+
+export function loadPendingPlayback(): Record<string, PlaybackState> {
+  try {
+    const raw = localStorage.getItem(OUTBOX_PLAYBACK_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, PlaybackState>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function queuePendingPlayback(state: PlaybackState) {
+  const map = loadPendingPlayback();
+  map[state.episode_id] = state;
+  localStorage.setItem(OUTBOX_PLAYBACK_KEY, JSON.stringify(map));
+}
+
+export function clearPendingPlayback() {
+  localStorage.removeItem(OUTBOX_PLAYBACK_KEY);
+}
+
+export function loadPendingQueue(): { episode_ids: string[]; updated_at: string } | null {
+  try {
+    const raw = localStorage.getItem(OUTBOX_QUEUE_KEY);
+    return raw ? (JSON.parse(raw) as { episode_ids: string[]; updated_at: string }) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePendingQueue(episodeIds: string[]) {
+  localStorage.setItem(
+    OUTBOX_QUEUE_KEY,
+    JSON.stringify({ episode_ids: episodeIds, updated_at: new Date().toISOString() }),
+  );
+}
+
+export function clearPendingQueue() {
+  localStorage.removeItem(OUTBOX_QUEUE_KEY);
+}
+
+export function loadPrefs(): UserPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<UserPrefs>) } : DEFAULT_PREFS;
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export function savePrefs(prefs: UserPrefs) {
+  localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+}

@@ -1,0 +1,664 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var ErrNotFound = errors.New("not found")
+
+func (s *Store) CountUsers(ctx context.Context) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM users`).Scan(&n)
+	return n, err
+}
+
+func (s *Store) CreateUser(ctx context.Context, username, passwordHash string) (User, error) {
+	u := User{
+		ID:           uuid.NewString(),
+		Username:     strings.TrimSpace(username),
+		PasswordHash: passwordHash,
+		CreatedAt:    NowUTC(),
+	}
+	_, err := s.DB.ExecContext(ctx,
+		`INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)`,
+		u.ID, u.Username, u.PasswordHash, u.CreatedAt,
+	)
+	return u, err
+}
+
+func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
+	var u User
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT id, username, password_hash, created_at FROM users WHERE username = ?`,
+		strings.TrimSpace(username),
+	).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, ErrNotFound
+	}
+	return u, err
+}
+
+func (s *Store) CreateDevice(ctx context.Context, userID, name, platform, tokenHash string) (Device, error) {
+	now := NowUTC()
+	d := Device{
+		ID:         uuid.NewString(),
+		UserID:     userID,
+		Name:       name,
+		Platform:   platform,
+		LastSeenAt: now,
+		CreatedAt:  now,
+	}
+	_, err := s.DB.ExecContext(ctx,
+		`INSERT INTO devices (id, user_id, name, platform, token_hash, last_seen_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.UserID, d.Name, d.Platform, tokenHash, d.LastSeenAt, d.CreatedAt,
+	)
+	return d, err
+}
+
+func (s *Store) AuthenticateToken(ctx context.Context, tokenHash string) (User, Device, error) {
+	var u User
+	var d Device
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT u.id, u.username, u.created_at, d.id, d.user_id, d.name, d.platform, d.last_seen_at, d.created_at
+		FROM devices d
+		JOIN users u ON u.id = d.user_id
+		WHERE d.token_hash = ?
+	`, tokenHash).Scan(
+		&u.ID, &u.Username, &u.CreatedAt,
+		&d.ID, &d.UserID, &d.Name, &d.Platform, &d.LastSeenAt, &d.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, d, ErrNotFound
+	}
+	if err != nil {
+		return u, d, err
+	}
+	_, _ = s.DB.ExecContext(ctx, `UPDATE devices SET last_seen_at = ? WHERE id = ?`, NowUTC(), d.ID)
+	return u, d, nil
+}
+
+func (s *Store) UpsertPodcast(ctx context.Context, p Podcast) (Podcast, error) {
+	now := NowUTC()
+	var existingID string
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM podcasts WHERE feed_url = ?`, p.FeedURL).Scan(&existingID)
+	if err == nil {
+		p.ID = existingID
+		_, err = s.DB.ExecContext(ctx, `
+			UPDATE podcasts
+			SET title = ?, author = ?, description = ?, image_url = ?, etag = ?, last_modified = ?, last_fetched_at = ?
+			WHERE id = ?
+		`, p.Title, p.Author, p.Description, p.ImageURL, p.ETag, p.LastModified, now, p.ID)
+		p.LastFetchedAt = &now
+		return p, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return p, err
+	}
+
+	if p.ID == "" {
+		p.ID = uuid.NewString()
+	}
+	p.LastFetchedAt = &now
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO podcasts (id, feed_url, title, author, description, image_url, etag, last_modified, last_fetched_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, p.ID, p.FeedURL, p.Title, p.Author, p.Description, p.ImageURL, p.ETag, p.LastModified, now, now)
+	return p, err
+}
+
+func (s *Store) Subscribe(ctx context.Context, userID, podcastID string) error {
+	now := NowUTC()
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO subscriptions (user_id, podcast_id, subscribed_at, unsubscribed_at, updated_at)
+		VALUES (?, ?, ?, NULL, ?)
+		ON CONFLICT(user_id, podcast_id) DO UPDATE SET
+			unsubscribed_at = NULL,
+			updated_at = excluded.updated_at
+	`, userID, podcastID, now, now)
+	return err
+}
+
+func (s *Store) Unsubscribe(ctx context.Context, userID, podcastID string) error {
+	now := NowUTC()
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE subscriptions SET unsubscribed_at = ?, updated_at = ?
+		WHERE user_id = ? AND podcast_id = ? AND unsubscribed_at IS NULL
+	`, now, now, userID, podcastID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetPodcast(ctx context.Context, podcastID string) (Podcast, error) {
+	var p Podcast
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, feed_url, title, author, description, image_url, etag, last_modified, last_fetched_at
+		FROM podcasts WHERE id = ?
+	`, podcastID).Scan(
+		&p.ID, &p.FeedURL, &p.Title, &p.Author, &p.Description, &p.ImageURL, &p.ETag, &p.LastModified, &p.LastFetchedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
+func (s *Store) ListSubscribedPodcasts(ctx context.Context, userID string) ([]Podcast, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT p.id, p.feed_url, p.title, p.author, p.description, p.image_url, p.last_fetched_at,
+		       s.subscribed_at, s.unsubscribed_at, s.updated_at,
+		       (SELECT COUNT(1) FROM episodes e WHERE e.podcast_id = p.id) AS episode_count,
+		       (SELECT COUNT(1) FROM episodes e
+		        LEFT JOIN playback_states ps ON ps.episode_id = e.id AND ps.user_id = s.user_id
+		        WHERE e.podcast_id = p.id AND COALESCE(ps.played, 0) = 0) AS unplayed_count
+		FROM subscriptions s
+		JOIN podcasts p ON p.id = s.podcast_id
+		WHERE s.user_id = ? AND s.unsubscribed_at IS NULL
+		ORDER BY p.title COLLATE NOCASE ASC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Podcast{}
+	for rows.Next() {
+		var p Podcast
+		if err := rows.Scan(
+			&p.ID, &p.FeedURL, &p.Title, &p.Author, &p.Description, &p.ImageURL, &p.LastFetchedAt,
+			&p.SubscribedAt, &p.UnsubscribedAt, &p.UpdatedAt, &p.EpisodeCount, &p.UnplayedCount,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListAllPodcastsForPolling(ctx context.Context) ([]Podcast, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT p.id, p.feed_url, p.title, p.author, p.description, p.image_url, p.etag, p.last_modified, p.last_fetched_at
+		FROM podcasts p
+		JOIN subscriptions s ON s.podcast_id = p.id
+		WHERE s.unsubscribed_at IS NULL
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Podcast
+	for rows.Next() {
+		var p Podcast
+		if err := rows.Scan(&p.ID, &p.FeedURL, &p.Title, &p.Author, &p.Description, &p.ImageURL, &p.ETag, &p.LastModified, &p.LastFetchedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertEpisodes(ctx context.Context, podcastID string, episodes []Episode) (int, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO episodes (id, podcast_id, guid, title, description, audio_url, audio_mime, audio_bytes, duration_sec, image_url, published_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(podcast_id, guid) DO UPDATE SET
+			title = excluded.title,
+			description = excluded.description,
+			audio_url = excluded.audio_url,
+			audio_mime = excluded.audio_mime,
+			audio_bytes = CASE WHEN excluded.audio_bytes > 0 THEN excluded.audio_bytes ELSE episodes.audio_bytes END,
+			duration_sec = CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE episodes.duration_sec END,
+			image_url = CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE episodes.image_url END,
+			published_at = excluded.published_at
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+
+	now := NowUTC()
+	count := 0
+	for _, ep := range episodes {
+		if ep.AudioURL == "" || ep.GUID == "" {
+			continue
+		}
+		id := ep.ID
+		if id == "" {
+			id = uuid.NewString()
+		}
+		if _, err := stmt.ExecContext(ctx,
+			id, podcastID, ep.GUID, ep.Title, ep.Description,
+			ep.AudioURL, ep.AudioMIME, ep.AudioBytes, ep.DurationSec,
+			ep.ImageURL, ep.PublishedAt, now,
+		); err != nil {
+			return count, err
+		}
+		count++
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (s *Store) ListPodcastEpisodes(ctx context.Context, userID, podcastID string, limit, offset int) ([]Episode, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT e.id, e.podcast_id, e.guid, e.title, e.description, e.audio_url, e.audio_mime,
+		       e.audio_bytes, e.duration_sec, e.image_url, e.published_at, e.created_at,
+		       ps.position_sec, ps.duration_sec, ps.played, ps.updated_at, ps.updated_by_device_id
+		FROM episodes e
+		LEFT JOIN playback_states ps ON ps.episode_id = e.id AND ps.user_id = ?
+		WHERE e.podcast_id = ?
+		ORDER BY e.published_at DESC
+		LIMIT ? OFFSET ?
+	`, userID, podcastID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Episode{}
+	for rows.Next() {
+		var ep Episode
+		var pos, dur sql.NullFloat64
+		var played sql.NullInt64
+		var psUpdated, psDevice sql.NullString
+		if err := rows.Scan(
+			&ep.ID, &ep.PodcastID, &ep.GUID, &ep.Title, &ep.Description, &ep.AudioURL, &ep.AudioMIME,
+			&ep.AudioBytes, &ep.DurationSec, &ep.ImageURL, &ep.PublishedAt, &ep.CreatedAt,
+			&pos, &dur, &played, &psUpdated, &psDevice,
+		); err != nil {
+			return nil, err
+		}
+		if psUpdated.Valid {
+			ep.PlaybackState = &PlaybackState{
+				EpisodeID:         ep.ID,
+				PositionSec:       pos.Float64,
+				DurationSec:       dur.Float64,
+				Played:            played.Int64 == 1,
+				UpdatedAt:         psUpdated.String,
+				UpdatedByDeviceID: psDevice.String,
+			}
+		}
+		out = append(out, ep)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Attach segments for returned episodes
+	for i := range out {
+		segs, err := s.ListSegments(ctx, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(segs) > 0 {
+			out[i].Segments = segs
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) GetEpisode(ctx context.Context, episodeID string) (Episode, error) {
+	var ep Episode
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, podcast_id, guid, title, description, audio_url, audio_mime, audio_bytes, duration_sec, image_url, published_at, created_at
+		FROM episodes WHERE id = ?
+	`, episodeID).Scan(
+		&ep.ID, &ep.PodcastID, &ep.GUID, &ep.Title, &ep.Description, &ep.AudioURL,
+		&ep.AudioMIME, &ep.AudioBytes, &ep.DurationSec, &ep.ImageURL, &ep.PublishedAt, &ep.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ep, ErrNotFound
+	}
+	return ep, err
+}
+
+func (s *Store) UpsertPlaybackStateLWW(ctx context.Context, userID, deviceID string, ps PlaybackState) (PlaybackState, bool, error) {
+	if ps.UpdatedAt == "" {
+		ps.UpdatedAt = NowUTC()
+	}
+	incomingTime, err := parseTimestamp(ps.UpdatedAt)
+	if err != nil {
+		return ps, false, fmt.Errorf("invalid updated_at: %w", err)
+	}
+	ps.UpdatedAt = incomingTime.UTC().Format(time.RFC3339Nano)
+	ps.UpdatedByDeviceID = deviceID
+
+	var existingUpdated string
+	var existingPos, existingDur float64
+	var existingPlayed int
+	var existingDevice string
+	err = s.DB.QueryRowContext(ctx, `
+		SELECT position_sec, duration_sec, played, updated_at, updated_by_device_id
+		FROM playback_states
+		WHERE user_id = ? AND episode_id = ?
+	`, userID, ps.EpisodeID).Scan(&existingPos, &existingDur, &existingPlayed, &existingUpdated, &existingDevice)
+
+	if err == nil {
+		existingTime, parseErr := parseTimestamp(existingUpdated)
+		if parseErr == nil && incomingTime.Before(existingTime) {
+			return PlaybackState{
+				EpisodeID:         ps.EpisodeID,
+				PositionSec:       existingPos,
+				DurationSec:       existingDur,
+				Played:            existingPlayed == 1,
+				UpdatedAt:         existingUpdated,
+				UpdatedByDeviceID: existingDevice,
+			}, false, nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return ps, false, err
+	}
+
+	playedInt := 0
+	if ps.Played {
+		playedInt = 1
+	}
+
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO playback_states (user_id, episode_id, position_sec, duration_sec, played, updated_at, updated_by_device_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, episode_id) DO UPDATE SET
+			position_sec = excluded.position_sec,
+			duration_sec = CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE playback_states.duration_sec END,
+			played = excluded.played,
+			updated_at = excluded.updated_at,
+			updated_by_device_id = excluded.updated_by_device_id
+	`, userID, ps.EpisodeID, ps.PositionSec, ps.DurationSec, playedInt, ps.UpdatedAt, deviceID)
+	return ps, true, err
+}
+
+func (s *Store) GetQueue(ctx context.Context, userID string) ([]string, string, error) {
+	var updatedAt string
+	err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM queue_meta WHERE user_id = ?`, userID).Scan(&updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		updatedAt = ""
+	} else if err != nil {
+		return nil, "", err
+	}
+
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT episode_id FROM queue_items
+		WHERE user_id = ?
+		ORDER BY position ASC
+	`, userID)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, "", err
+		}
+		ids = append(ids, id)
+	}
+	return ids, updatedAt, rows.Err()
+}
+
+func (s *Store) ReplaceQueueLWW(ctx context.Context, userID string, episodeIDs []string, updatedAt string) ([]string, bool, error) {
+	if updatedAt == "" {
+		updatedAt = NowUTC()
+	}
+	incomingTime, err := parseTimestamp(updatedAt)
+	if err != nil {
+		return nil, false, fmt.Errorf("invalid queue updated_at: %w", err)
+	}
+	normalized := incomingTime.UTC().Format(time.RFC3339Nano)
+
+	var existingUpdated string
+	err = s.DB.QueryRowContext(ctx, `SELECT updated_at FROM queue_meta WHERE user_id = ?`, userID).Scan(&existingUpdated)
+	if err == nil {
+		if existingTime, parseErr := parseTimestamp(existingUpdated); parseErr == nil && incomingTime.Before(existingTime) {
+			current, _, qErr := s.GetQueue(ctx, userID)
+			return current, false, qErr
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, false, err
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM queue_items WHERE user_id = ?`, userID); err != nil {
+		return nil, false, err
+	}
+
+	seen := map[string]bool{}
+	deduped := make([]string, 0, len(episodeIDs))
+	pos := 0
+	for _, epID := range episodeIDs {
+		if epID == "" || seen[epID] {
+			continue
+		}
+		seen[epID] = true
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO queue_items (user_id, episode_id, position, updated_at) VALUES (?, ?, ?, ?)`,
+			userID, epID, pos, normalized,
+		); err != nil {
+			// Skip unknown episode IDs gracefully rather than failing entire sync
+			continue
+		}
+		deduped = append(deduped, epID)
+		pos++
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO queue_meta (user_id, updated_at) VALUES (?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at
+	`, userID, normalized); err != nil {
+		return nil, false, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return deduped, true, nil
+}
+
+func (s *Store) ListSegments(ctx context.Context, episodeID string) ([]EpisodeSegment, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, episode_id, start_sec, end_sec, kind, label, source, confidence, created_at
+		FROM episode_segments
+		WHERE episode_id = ?
+		ORDER BY start_sec ASC
+	`, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []EpisodeSegment{}
+	for rows.Next() {
+		var seg EpisodeSegment
+		if err := rows.Scan(&seg.ID, &seg.EpisodeID, &seg.StartSec, &seg.EndSec, &seg.Kind, &seg.Label, &seg.Source, &seg.Confidence, &seg.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, seg)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CreateSegment(ctx context.Context, seg EpisodeSegment) (EpisodeSegment, error) {
+	if seg.ID == "" {
+		seg.ID = uuid.NewString()
+	}
+	if seg.CreatedAt == "" {
+		seg.CreatedAt = NowUTC()
+	}
+	if seg.Source == "" {
+		seg.Source = "manual"
+	}
+	if seg.Confidence == 0 {
+		seg.Confidence = 1.0
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO episode_segments (id, episode_id, start_sec, end_sec, kind, label, source, confidence, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, seg.ID, seg.EpisodeID, seg.StartSec, seg.EndSec, seg.Kind, seg.Label, seg.Source, seg.Confidence, seg.CreatedAt)
+	return seg, err
+}
+
+type SyncDeltaResult struct {
+	ServerTime     string           `json:"server_time"`
+	Podcasts       []Podcast        `json:"podcasts"`
+	Episodes       []Episode        `json:"episodes"`
+	PlaybackStates []PlaybackState  `json:"playback_states"`
+	Queue          []string         `json:"queue"`
+	QueueUpdatedAt string           `json:"queue_updated_at"`
+	Segments       []EpisodeSegment `json:"segments"`
+}
+
+func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncDeltaResult, error) {
+	res := SyncDeltaResult{
+		ServerTime:     NowUTC(),
+		Podcasts:       []Podcast{},
+		Episodes:       []Episode{},
+		PlaybackStates: []PlaybackState{},
+		Queue:          []string{},
+		Segments:       []EpisodeSegment{},
+	}
+
+	// Podcasts (subscriptions modified since cursor, including soft-unsubscribed)
+	pRows, err := s.DB.QueryContext(ctx, `
+		SELECT p.id, p.feed_url, p.title, p.author, p.description, p.image_url, p.last_fetched_at,
+		       s.subscribed_at, s.unsubscribed_at, s.updated_at
+		FROM subscriptions s
+		JOIN podcasts p ON p.id = s.podcast_id
+		WHERE s.user_id = ? AND (? = '' OR s.updated_at > ?)
+	`, userID, since, since)
+	if err != nil {
+		return res, err
+	}
+	for pRows.Next() {
+		var p Podcast
+		if err := pRows.Scan(
+			&p.ID, &p.FeedURL, &p.Title, &p.Author, &p.Description, &p.ImageURL, &p.LastFetchedAt,
+			&p.SubscribedAt, &p.UnsubscribedAt, &p.UpdatedAt,
+		); err != nil {
+			pRows.Close()
+			return res, err
+		}
+		res.Podcasts = append(res.Podcasts, p)
+	}
+	pRows.Close()
+
+	// Episodes created since cursor for subscribed podcasts
+	eRows, err := s.DB.QueryContext(ctx, `
+		SELECT e.id, e.podcast_id, e.guid, e.title, e.description, e.audio_url, e.audio_mime,
+		       e.audio_bytes, e.duration_sec, e.image_url, e.published_at, e.created_at
+		FROM episodes e
+		JOIN subscriptions s ON s.podcast_id = e.podcast_id AND s.user_id = ? AND s.unsubscribed_at IS NULL
+		WHERE (? = '' OR e.created_at > ? OR s.updated_at > ?)
+		ORDER BY e.published_at DESC
+		LIMIT 1000
+	`, userID, since, since, since)
+	if err != nil {
+		return res, err
+	}
+	for eRows.Next() {
+		var ep Episode
+		if err := eRows.Scan(
+			&ep.ID, &ep.PodcastID, &ep.GUID, &ep.Title, &ep.Description, &ep.AudioURL, &ep.AudioMIME,
+			&ep.AudioBytes, &ep.DurationSec, &ep.ImageURL, &ep.PublishedAt, &ep.CreatedAt,
+		); err != nil {
+			eRows.Close()
+			return res, err
+		}
+		res.Episodes = append(res.Episodes, ep)
+	}
+	eRows.Close()
+
+	// Playback states updated since cursor
+	psRows, err := s.DB.QueryContext(ctx, `
+		SELECT episode_id, position_sec, duration_sec, played, updated_at, updated_by_device_id
+		FROM playback_states
+		WHERE user_id = ? AND (? = '' OR updated_at > ?)
+	`, userID, since, since)
+	if err != nil {
+		return res, err
+	}
+	for psRows.Next() {
+		var ps PlaybackState
+		var played int
+		if err := psRows.Scan(&ps.EpisodeID, &ps.PositionSec, &ps.DurationSec, &played, &ps.UpdatedAt, &ps.UpdatedByDeviceID); err != nil {
+			psRows.Close()
+			return res, err
+		}
+		ps.Played = played == 1
+		res.PlaybackStates = append(res.PlaybackStates, ps)
+	}
+	psRows.Close()
+
+	// Current queue
+	queue, qUpdated, err := s.GetQueue(ctx, userID)
+	if err != nil {
+		return res, err
+	}
+	res.Queue = queue
+	res.QueueUpdatedAt = qUpdated
+
+	// Segments added since cursor for subscribed podcasts
+	segRows, err := s.DB.QueryContext(ctx, `
+		SELECT seg.id, seg.episode_id, seg.start_sec, seg.end_sec, seg.kind, seg.label, seg.source, seg.confidence, seg.created_at
+		FROM episode_segments seg
+		JOIN episodes e ON e.id = seg.episode_id
+		JOIN subscriptions s ON s.podcast_id = e.podcast_id AND s.user_id = ? AND s.unsubscribed_at IS NULL
+		WHERE (? = '' OR seg.created_at > ?)
+		ORDER BY seg.start_sec ASC
+	`, userID, since, since)
+	if err != nil {
+		return res, err
+	}
+	for segRows.Next() {
+		var seg EpisodeSegment
+		if err := segRows.Scan(&seg.ID, &seg.EpisodeID, &seg.StartSec, &seg.EndSec, &seg.Kind, &seg.Label, &seg.Source, &seg.Confidence, &seg.CreatedAt); err != nil {
+			segRows.Close()
+			return res, err
+		}
+		res.Segments = append(res.Segments, seg)
+	}
+	segRows.Close()
+
+	return res, nil
+}
+
+func parseTimestamp(s string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.RFC3339, s)
+}

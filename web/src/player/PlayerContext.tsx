@@ -1,0 +1,371 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import type { Episode, EpisodeSegment, PlaybackState, Podcast } from '../types';
+import type { FoonpodClient } from '../api/client';
+import { getCachedAudioObjectUrl } from '../storage/audioCache';
+import { queuePendingPlayback } from '../storage/offlineStore';
+
+interface SkippedBanner {
+  label: string;
+  fromSec: number;
+  toSec: number;
+}
+
+interface PlayerContextValue {
+  currentEpisode: Episode | null;
+  currentPodcast: Podcast | null;
+  isPlaying: boolean;
+  isLocalSource: boolean;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+  volume: number;
+  skippedBanner: SkippedBanner | null;
+  playEpisode: (episode: Episode, podcast?: Podcast | null, startAt?: number) => Promise<void>;
+  togglePlay: () => void;
+  seek: (seconds: number) => void;
+  skipBy: (delta: number) => void;
+  setPlaybackRate: (rate: number) => void;
+  setVolume: (vol: number) => void;
+  undoSkip: () => void;
+  dismissSkipBanner: () => void;
+}
+
+const PlayerContext = createContext<PlayerContextValue | null>(null);
+
+export function PlayerProvider({
+  client,
+  episodesById,
+  autoSkipAds,
+  initialRate,
+  onPlaybackRateChange,
+  onProgressSync,
+  onEpisodeEnded,
+  children,
+}: {
+  client: FoonpodClient;
+  episodesById: Record<string, Episode>;
+  autoSkipAds: boolean;
+  initialRate: number;
+  onPlaybackRateChange: (rate: number) => void;
+  onProgressSync: (state: PlaybackState, immediate?: boolean) => void;
+  onEpisodeEnded: (episode: Episode) => void;
+  children: React.ReactNode;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+  const lastReportedRef = useRef<number>(0);
+  const lastStateUpdatedAtRef = useRef<string>('');
+  const skippedIdsRef = useRef<Set<string>>(new Set());
+
+  const [currentEpisode, setCurrentEpisode] = useState<Episode | null>(null);
+  const [currentPodcast, setCurrentPodcast] = useState<Podcast | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isLocalSource, setIsLocalSource] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRateState] = useState(initialRate);
+  const [volume, setVolumeState] = useState(1);
+  const [skippedBanner, setSkippedBanner] = useState<SkippedBanner | null>(null);
+
+  const episodeRef = useRef<Episode | null>(null);
+  episodeRef.current = currentEpisode;
+
+  const autoSkipRef = useRef(autoSkipAds);
+  autoSkipRef.current = autoSkipAds;
+
+  const reportProgress = useCallback(
+    (played = false, immediate = false) => {
+      const ep = episodeRef.current;
+      const audio = audioRef.current;
+      if (!ep || !audio) return;
+      const pos = played ? audio.duration || ep.duration_sec || audio.currentTime : audio.currentTime;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : ep.duration_sec;
+      const state: PlaybackState = {
+        episode_id: ep.id,
+        position_sec: Math.max(0, Math.round(pos * 10) / 10),
+        duration_sec: Math.max(0, Math.round(dur * 10) / 10),
+        played,
+        updated_at: new Date().toISOString(),
+      };
+      lastStateUpdatedAtRef.current = state.updated_at;
+      queuePendingPlayback(state);
+      onProgressSync(state, immediate);
+    },
+    [onProgressSync],
+  );
+
+  const playEpisode = useCallback(
+    async (episode: Episode, podcast: Podcast | null = null, startAt?: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      // Save previous episode position before switching
+      if (episodeRef.current && episodeRef.current.id !== episode.id) {
+        reportProgress(false, true);
+      }
+
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+      skippedIdsRef.current.clear();
+      setSkippedBanner(null);
+      lastStateUpdatedAtRef.current = episode.playback_state?.updated_at ?? '';
+      setCurrentEpisode(episode);
+      setCurrentPodcast(podcast);
+
+      const resumePos =
+        startAt !== undefined
+          ? startAt
+          : episode.playback_state && !episode.playback_state.played
+            ? episode.playback_state.position_sec
+            : 0;
+
+      const localUrl = await getCachedAudioObjectUrl(episode.id);
+      if (localUrl) {
+        objectUrlRef.current = localUrl;
+        audio.src = localUrl;
+        setIsLocalSource(true);
+      } else {
+        audio.src = episode.audio_url;
+        setIsLocalSource(false);
+      }
+
+      audio.playbackRate = playbackRate;
+      audio.volume = volume;
+      setDuration(episode.duration_sec || 0);
+      setCurrentTime(resumePos);
+
+      const onLoaded = () => {
+        if (resumePos > 0 && Number.isFinite(audio.duration) && resumePos < audio.duration - 2) {
+          audio.currentTime = resumePos;
+        }
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          setDuration(audio.duration);
+        }
+        audio.removeEventListener('loadedmetadata', onLoaded);
+      };
+      audio.addEventListener('loadedmetadata', onLoaded);
+
+      try {
+        await audio.play();
+      } catch {
+        // Fallback to CORS proxy stream if direct audio_url failed
+        if (!localUrl && audio.src === episode.audio_url) {
+          audio.src = client.streamUrl(episode.id);
+          await audio.play().catch(() => {});
+        }
+      }
+    },
+    [client, playbackRate, reportProgress, volume],
+  );
+
+  const togglePlay = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !episodeRef.current) return;
+    if (audio.paused) {
+      void audio.play();
+    } else {
+      audio.pause();
+    }
+  }, []);
+
+  const seek = useCallback(
+    (seconds: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      const clamped = Math.max(0, Math.min(seconds, audio.duration || seconds));
+      audio.currentTime = clamped;
+      setCurrentTime(clamped);
+      reportProgress(false, true);
+    },
+    [reportProgress],
+  );
+
+  const skipBy = useCallback(
+    (delta: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      seek(audio.currentTime + delta);
+    },
+    [seek],
+  );
+
+  const setPlaybackRate = useCallback(
+    (rate: number) => {
+      setPlaybackRateState(rate);
+      if (audioRef.current) {
+        audioRef.current.playbackRate = rate;
+      }
+      onPlaybackRateChange(rate);
+    },
+    [onPlaybackRateChange],
+  );
+
+  const setVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    setVolumeState(clamped);
+    if (audioRef.current) {
+      audioRef.current.volume = clamped;
+    }
+  }, []);
+
+  const undoSkip = useCallback(() => {
+    if (!skippedBanner) return;
+    seek(skippedBanner.fromSec);
+    setSkippedBanner(null);
+  }, [seek, skippedBanner]);
+
+  const dismissSkipBanner = useCallback(() => setSkippedBanner(null), []);
+
+  // Sync paused audio element & metadata when a newer remote playback_state arrives from another device
+  useEffect(() => {
+    if (!currentEpisode) return;
+    const latest = episodesById[currentEpisode.id];
+    if (!latest) return;
+
+    setCurrentEpisode((prev) => (prev && prev.id === latest.id ? latest : prev));
+
+    const remotePs = latest.playback_state;
+    const audio = audioRef.current;
+    if (!remotePs || !audio || !audio.paused) return;
+
+    const remoteMs = Date.parse(remotePs.updated_at);
+    const localMs = lastStateUpdatedAtRef.current ? Date.parse(lastStateUpdatedAtRef.current) : 0;
+    if (Number.isFinite(remoteMs) && remoteMs > localMs) {
+      const targetPos = remotePs.played ? 0 : remotePs.position_sec;
+      lastStateUpdatedAtRef.current = remotePs.updated_at;
+      if (Math.abs(audio.currentTime - targetPos) > 1.5) {
+        audio.currentTime =
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? Math.min(targetPos, audio.duration)
+            : targetPos;
+        setCurrentTime(targetPos);
+      }
+    }
+  }, [episodesById, currentEpisode?.id]);
+
+  // Wire up <audio> element events
+  useEffect(() => {
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    audioRef.current = audio;
+
+    const handlePlay = () => setIsPlaying(true);
+    const handlePause = () => {
+      setIsPlaying(false);
+      reportProgress(false, true);
+    };
+    const handleEnded = () => {
+      setIsPlaying(false);
+      reportProgress(true, true);
+      if (episodeRef.current) {
+        onEpisodeEnded(episodeRef.current);
+      }
+    };
+    const handleTimeUpdate = () => {
+      const t = audio.currentTime;
+      setCurrentTime(t);
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(audio.duration);
+      }
+
+      // Check ad segments for auto-skip
+      const ep = episodeRef.current;
+      if (autoSkipRef.current && ep?.segments && ep.segments.length > 0) {
+        const hit: EpisodeSegment | undefined = ep.segments.find(
+          (seg) =>
+            seg.kind === 'ad' &&
+            t >= seg.start_sec &&
+            t < seg.end_sec - 0.5 &&
+            !skippedIdsRef.current.has(seg.id),
+        );
+        if (hit) {
+          skippedIdsRef.current.add(hit.id);
+          audio.currentTime = hit.end_sec;
+          setCurrentTime(hit.end_sec);
+          setSkippedBanner({
+            label: hit.label || 'Ad segment',
+            fromSec: hit.start_sec,
+            toSec: hit.end_sec,
+          });
+        }
+      }
+
+      // Periodic progress sync every 15s
+      const now = Date.now();
+      if (now - lastReportedRef.current >= 15000) {
+        lastReportedRef.current = now;
+        reportProgress(false, false);
+      }
+    };
+
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handlePause);
+    audio.addEventListener('ended', handleEnded);
+    audio.addEventListener('timeupdate', handleTimeUpdate);
+
+    return () => {
+      audio.pause();
+      audio.removeEventListener('play', handlePlay);
+      audio.removeEventListener('pause', handlePause);
+      audio.removeEventListener('ended', handleEnded);
+      audio.removeEventListener('timeupdate', handleTimeUpdate);
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+    };
+  }, [onEpisodeEnded, reportProgress]);
+
+  // Linux desktop / browser Media Session API integration (MPRIS / media keys)
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !currentEpisode) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: currentEpisode.title,
+      artist: currentPodcast?.title || 'Foonpod',
+      album: currentPodcast?.author || '',
+      artwork: currentEpisode.image_url
+        ? [{ src: currentEpisode.image_url, sizes: '512x512', type: 'image/jpeg' }]
+        : [],
+    });
+    navigator.mediaSession.setActionHandler('play', () => void audioRef.current?.play());
+    navigator.mediaSession.setActionHandler('pause', () => audioRef.current?.pause());
+    navigator.mediaSession.setActionHandler('seekbackward', () => skipBy(-15));
+    navigator.mediaSession.setActionHandler('seekforward', () => skipBy(30));
+    navigator.mediaSession.setActionHandler('seekto', (details) => {
+      if (details.seekTime !== undefined) seek(details.seekTime);
+    });
+  }, [currentEpisode, currentPodcast, seek, skipBy]);
+
+  return (
+    <PlayerContext.Provider
+      value={{
+        currentEpisode,
+        currentPodcast,
+        isPlaying,
+        isLocalSource,
+        currentTime,
+        duration,
+        playbackRate,
+        volume,
+        skippedBanner,
+        playEpisode,
+        togglePlay,
+        seek,
+        skipBy,
+        setPlaybackRate,
+        setVolume,
+        undoSkip,
+        dismissSkipBanner,
+      }}
+    >
+      {children}
+    </PlayerContext.Provider>
+  );
+}
+
+export function usePlayer() {
+  const ctx = useContext(PlayerContext);
+  if (!ctx) throw new Error('usePlayer must be used within PlayerProvider');
+  return ctx;
+}
