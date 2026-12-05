@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0 (2026-12-05)
+
+#### Features
+
+- android: bring Android app to Web parity (Up Next, Continue Listening, Segment Manager, category skips, Now Playing transcript) (0f9781b)
+
+#### Documentation
+
+- add GPL-3.0 license (61b6391)
+
+#### Continuous Integration
+
+- support signed Android release APKs and automatic SemVer versionCode (c6e6524)
+
 ## 0.6.0 (2026-12-05)
 
 #### Features
