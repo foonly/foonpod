@@ -198,4 +198,13 @@ export class FoonpodClient {
   }> {
     return this.request(`/api/v1/episodes/${encodeURIComponent(episodeId)}/detect-ads`);
   }
+
+  async getTranscript(episodeId: string): Promise<import('../types').EpisodeTranscript | null> {
+    try {
+      return await this.request(`/api/v1/episodes/${encodeURIComponent(episodeId)}/transcript`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
 }

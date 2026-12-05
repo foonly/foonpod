@@ -94,3 +94,16 @@ export interface SyncResponse {
   queue_updated_at: string;
   segments: EpisodeSegment[];
 }
+
+export interface TranscriptUtterance {
+  start_sec: number;
+  end_sec: number;
+  text: string;
+}
+
+export interface EpisodeTranscript {
+  episode_id: string;
+  source: string;
+  utterances: TranscriptUtterance[];
+  created_at: string;
+}

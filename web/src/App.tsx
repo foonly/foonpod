@@ -579,7 +579,7 @@ export function App() {
           </main>
         </div>
 
-        <PlayerBar />
+        <PlayerBar client={client} />
       </div>
     </PlayerProvider>
   );

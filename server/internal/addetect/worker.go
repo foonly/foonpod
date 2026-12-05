@@ -139,10 +139,22 @@ func (s *Service) AnalyzeEpisode(ctx context.Context, episodeID string) ([]db.Ep
 	}
 
 	var utterances []Utterance
-	// Stage 0: Use Podcasting 2.0 RSS transcript if available (free & instant)
-	if ep.TranscriptURL != "" {
+	transcriptSource := ""
+
+	// Stage 0a: Reuse previously saved transcript if already transcribed (saves Whisper cost on re-detect!)
+	if existing, err := s.Store.GetTranscript(ctx, ep.ID); err == nil && len(existing.Utterances) > 0 {
+		utterances = make([]Utterance, 0, len(existing.Utterances))
+		for _, u := range existing.Utterances {
+			utterances = append(utterances, Utterance{StartSec: u.StartSec, EndSec: u.EndSec, Text: u.Text})
+		}
+		transcriptSource = existing.Source
+	}
+
+	// Stage 0b: Use Podcasting 2.0 RSS transcript if available (free & instant)
+	if len(utterances) == 0 && ep.TranscriptURL != "" {
 		if utts, err := s.fetchRSSTranscript(ctx, ep.TranscriptURL); err == nil && len(utts) > 0 {
 			utterances = utts
+			transcriptSource = "rss"
 		}
 	}
 
@@ -153,6 +165,20 @@ func (s *Service) AnalyzeEpisode(ctx context.Context, episodeID string) ([]db.Ep
 			return nil, err
 		}
 		utterances = utts
+		transcriptSource = "whisper"
+	}
+
+	// Persist transcript for Web subtitles & future re-detection
+	if len(utterances) > 0 && transcriptSource != "" {
+		dbUtts := make([]db.TranscriptUtterance, 0, len(utterances))
+		for _, u := range utterances {
+			dbUtts = append(dbUtts, db.TranscriptUtterance{
+				StartSec: u.StartSec,
+				EndSec:   u.EndSec,
+				Text:     u.Text,
+			})
+		}
+		_ = s.Store.SaveTranscript(ctx, ep.ID, transcriptSource, dbUtts)
 	}
 
 	// Stage 2: Classify ad boundaries with LLM

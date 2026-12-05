@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -666,6 +667,45 @@ func (s *Store) FinishAdJob(ctx context.Context, episodeID, status, errMsg strin
 		WHERE episode_id = ?
 	`, status, errMsg, segmentsFound, NowUTC(), episodeID)
 	return err
+}
+
+func (s *Store) SaveTranscript(ctx context.Context, episodeID, source string, utterances []TranscriptUtterance) error {
+	raw, err := json.Marshal(utterances)
+	if err != nil {
+		return err
+	}
+	if source == "" {
+		source = "whisper"
+	}
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO episode_transcripts (episode_id, utterances_json, source, created_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(episode_id) DO UPDATE SET
+			utterances_json = excluded.utterances_json,
+			source = excluded.source,
+			created_at = excluded.created_at
+	`, episodeID, string(raw), source, NowUTC())
+	return err
+}
+
+func (s *Store) GetTranscript(ctx context.Context, episodeID string) (EpisodeTranscript, error) {
+	var t EpisodeTranscript
+	var raw string
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT episode_id, utterances_json, source, created_at
+		FROM episode_transcripts
+		WHERE episode_id = ?
+	`, episodeID).Scan(&t.EpisodeID, &raw, &t.Source, &t.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	if err != nil {
+		return t, err
+	}
+	if err := json.Unmarshal([]byte(raw), &t.Utterances); err != nil {
+		return t, err
+	}
+	return t, nil
 }
 
 type SyncDeltaResult struct {

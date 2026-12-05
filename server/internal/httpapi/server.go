@@ -73,6 +73,7 @@ func (s *Server) Router() http.Handler {
 			r.Get("/episodes/{id}/stream", s.handleStreamEpisode)
 			r.Get("/episodes/{id}/segments", s.handleListSegments)
 			r.Post("/episodes/{id}/segments", s.handleCreateSegment)
+			r.Get("/episodes/{id}/transcript", s.handleGetTranscript)
 			r.Put("/segments/{id}", s.handleUpdateSegment)
 			r.Delete("/segments/{id}", s.handleDeleteSegment)
 			r.Post("/episodes/{id}/detect-ads", s.handleTriggerAdDetect)
@@ -512,6 +513,20 @@ func (s *Server) handleGetAdDetectStatus(w http.ResponseWriter, r *http.Request)
 		"configured": s.AdDetect != nil && s.AdDetect.IsConfigured(),
 		"job":        job,
 	})
+}
+
+func (s *Server) handleGetTranscript(w http.ResponseWriter, r *http.Request) {
+	epID := chi.URLParam(r, "id")
+	t, err := s.Store.GetTranscript(r.Context(), epID)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "transcript not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
 }
 
 func (s *Server) handleListSegments(w http.ResponseWriter, r *http.Request) {

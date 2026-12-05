@@ -1,5 +1,8 @@
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Captions,
   FastForward,
+  FileText,
   HardDrive,
   Pause,
   Play,
@@ -9,12 +12,15 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import type { FoonpodClient } from '../api/client';
+import type { TranscriptUtterance } from '../types';
 import { usePlayer } from '../player/PlayerContext';
 import { formatTime } from '../utils/format';
+import { TranscriptDrawer } from './TranscriptDrawer';
 
 const RATES = [0.8, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
-export function PlayerBar() {
+export function PlayerBar({ client }: { client: FoonpodClient }) {
   const {
     currentEpisode,
     currentPodcast,
@@ -34,6 +40,39 @@ export function PlayerBar() {
     dismissSkipBanner,
   } = usePlayer();
 
+  const [utterances, setUtterances] = useState<TranscriptUtterance[]>([]);
+  const [showCaptions, setShowCaptions] = useState(false);
+  const [showDrawer, setShowDrawer] = useState(false);
+
+  useEffect(() => {
+    setUtterances([]);
+    if (!currentEpisode) return;
+    let cancelled = false;
+    void client
+      .getTranscript(currentEpisode.id)
+      .then((res) => {
+        if (!cancelled && res?.utterances) {
+          setUtterances(res.utterances);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [client, currentEpisode?.id]);
+
+  const activeCaption = useMemo(() => {
+    if (!showCaptions || utterances.length === 0) return '';
+    for (let i = 0; i < utterances.length; i++) {
+      const u = utterances[i];
+      if (currentTime >= u.start_sec && currentTime <= u.end_sec + 1.5) {
+        return u.text;
+      }
+      if (u.start_sec > currentTime) break;
+    }
+    return '';
+  }, [showCaptions, utterances, currentTime]);
+
   if (!currentEpisode) {
     return (
       <footer className="flex h-20 items-center justify-center border-t border-zinc-800 bg-zinc-900/95 px-6 text-xs text-zinc-500">
@@ -51,6 +90,27 @@ export function PlayerBar() {
 
   return (
     <footer className="relative border-t border-zinc-800 bg-zinc-900/95 backdrop-blur">
+      {showDrawer && utterances.length > 0 && (
+        <TranscriptDrawer
+          title={currentEpisode.title}
+          utterances={utterances}
+          currentTime={currentTime}
+          onSeek={seek}
+          onClose={() => setShowDrawer(false)}
+        />
+      )}
+
+      {activeCaption && !showDrawer && (
+        <button
+          type="button"
+          onClick={() => setShowDrawer(true)}
+          title="Open full searchable transcript"
+          className="absolute -top-14 left-1/2 max-w-2xl -translate-x-1/2 rounded-xl border border-zinc-700/80 bg-zinc-950/90 px-4 py-2 text-center text-sm leading-snug text-zinc-100 shadow-2xl backdrop-blur transition hover:border-indigo-500/60"
+        >
+          {activeCaption}
+        </button>
+      )}
+
       {skippedBanner && (
         <div className="absolute -top-11 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-500/30 bg-zinc-900 px-4 py-1.5 text-xs text-amber-200 shadow-lg">
           <FastForward className="h-3.5 w-3.5 text-amber-400" />
@@ -166,11 +226,39 @@ export function PlayerBar() {
           </button>
         </div>
 
-        {/* Time, Speed, Volume */}
-        <div className="hidden flex-1 items-center justify-end gap-4 md:flex">
+        {/* Time, Speed, Subtitles, Volume */}
+        <div className="hidden flex-1 items-center justify-end gap-3 md:flex">
           <span className="font-mono text-xs text-zinc-400">
             {formatTime(currentTime)} / {formatTime(maxDur)}
           </span>
+          {utterances.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowCaptions((v) => !v)}
+                title={showCaptions ? 'Hide live subtitles' : 'Show live subtitles'}
+                className={`rounded-md border p-1.5 transition ${
+                  showCaptions
+                    ? 'border-indigo-500 bg-indigo-500/20 text-indigo-300'
+                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white'
+                }`}
+              >
+                <Captions className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDrawer((v) => !v)}
+                title="Open searchable transcript"
+                className={`rounded-md border p-1.5 transition ${
+                  showDrawer
+                    ? 'border-indigo-500 bg-indigo-500/20 text-indigo-300'
+                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white'
+                }`}
+              >
+                <FileText className="h-4 w-4" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={nextRate}

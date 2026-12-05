@@ -84,3 +84,16 @@ type AdDetectionJob struct {
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
 }
+
+type TranscriptUtterance struct {
+	StartSec float64 `json:"start_sec"`
+	EndSec   float64 `json:"end_sec"`
+	Text     string  `json:"text"`
+}
+
+type EpisodeTranscript struct {
+	EpisodeID  string                `json:"episode_id"`
+	Source     string                `json:"source"`
+	Utterances []TranscriptUtterance `json:"utterances"`
+	CreatedAt  string                `json:"created_at"`
+}
