@@ -2,8 +2,7 @@ name: Build & Deploy Server
 
 on:
   push:
-    branches: [main]
-    tags: ["v*", "[0-9]*"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -57,7 +56,6 @@ jobs:
   deploy:
     name: Deploy to foonpod.foonly.dev
     needs: build-server
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -118,7 +116,8 @@ jobs:
       - name: Build Android APK
         working-directory: android
         run: |
-          gradle testDebugUnitTest assembleDebug --no-daemon
+          VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ../version.json)
+          gradle testDebugUnitTest assembleDebug -PfoonpodVersion="${VERSION}" --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../release-assets/foonpod-android-debug.apk
 
       - name: Create GitHub Release
