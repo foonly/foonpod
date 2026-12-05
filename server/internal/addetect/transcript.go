@@ -113,12 +113,11 @@ func ParseWhisperVerboseJSON(data []byte, offsetSec float64) ([]Utterance, error
 	return out, nil
 }
 
-// FormatTimestampedLines formats utterances compactly as "[MM:SS] text" for LLM prompts.
+// FormatTimestampedLines formats utterances compactly as "[<start>-<end>] text" (in integer seconds) so the LLM can copy exact numbers without arithmetic.
 func FormatTimestampedLines(utterances []Utterance) string {
 	var b strings.Builder
 	for _, u := range utterances {
-		sec := int(u.StartSec)
-		fmt.Fprintf(&b, "[%02d:%02d] %s\n", sec/60, sec%60, u.Text)
+		fmt.Fprintf(&b, "[%d-%d] %s\n", int(u.StartSec), int(u.EndSec), u.Text)
 	}
 	return b.String()
 }
