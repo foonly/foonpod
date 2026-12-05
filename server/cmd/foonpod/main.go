@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/foonpod/foonpod/server/internal/addetect"
+	"github.com/foonpod/foonpod/server/internal/audiocache"
 	"github.com/foonpod/foonpod/server/internal/auth"
 	"github.com/foonpod/foonpod/server/internal/config"
 	"github.com/foonpod/foonpod/server/internal/db"
@@ -35,8 +36,19 @@ func main() {
 		log.Fatalf("failed to bootstrap admin user: %v", err)
 	}
 
+	audioCache, err := audiocache.New(cfg.AudioCacheDir, int64(cfg.AudioCacheMaxMB)*1024*1024, nil)
+	if err != nil {
+		log.Fatalf("failed to initialize audio cache: %v", err)
+	}
+	if audioCache != nil {
+		count, totalBytes := audioCache.Stats()
+		log.Printf("audiocache: enabled (dir=%s, max=%d MB, cached=%d files / %.1f MB)",
+			cfg.AudioCacheDir, cfg.AudioCacheMaxMB, count, float64(totalBytes)/(1024*1024))
+	}
+
 	feedSvc := feed.NewService(store)
 	adDetectSvc := addetect.NewService(store, cfg)
+	adDetectSvc.AudioCache = audioCache
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -49,6 +61,7 @@ func main() {
 		Auth:        authSvc,
 		Feed:        feedSvc,
 		AdDetect:    adDetectSvc,
+		AudioCache:  audioCache,
 		CORSOrigins: cfg.CORSOrigins,
 		StaticDir:   cfg.StaticDir,
 		EmbeddedFS:  webui.DistFS(),

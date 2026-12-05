@@ -24,9 +24,9 @@ type audioChunk struct {
 	OffsetSec float64
 }
 
-// TranscribeAudio downloads the episode audio, downsamples/chunks via ffmpeg if available,
-// and transcribes each chunk via an OpenAI/Groq-compatible Whisper API.
-func (s *Service) TranscribeAudio(ctx context.Context, audioURL string) ([]Utterance, error) {
+// TranscribeAudio downloads (or reads from AudioCache) the episode audio, downsamples/chunks
+// via ffmpeg if available, and transcribes each chunk via an OpenAI/Groq-compatible Whisper API.
+func (s *Service) TranscribeAudio(ctx context.Context, episodeID, audioURL string) ([]Utterance, error) {
 	if s.STTAPIKey == "" {
 		return nil, fmt.Errorf("FOONPOD_STT_API_KEY is not configured")
 	}
@@ -37,9 +37,17 @@ func (s *Service) TranscribeAudio(ctx context.Context, audioURL string) ([]Utter
 	}
 	defer os.RemoveAll(tmpDir)
 
-	rawPath := filepath.Join(tmpDir, "source.audio")
-	if err := s.downloadFile(ctx, audioURL, rawPath); err != nil {
-		return nil, fmt.Errorf("download audio: %w", err)
+	var rawPath string
+	if s.AudioCache != nil && episodeID != "" {
+		rawPath, err = s.AudioCache.Ensure(ctx, episodeID, audioURL)
+		if err != nil {
+			return nil, fmt.Errorf("cache audio: %w", err)
+		}
+	} else {
+		rawPath = filepath.Join(tmpDir, "source.audio")
+		if err := s.downloadFile(ctx, audioURL, rawPath); err != nil {
+			return nil, fmt.Errorf("download audio: %w", err)
+		}
 	}
 
 	chunks, err := prepareAudioChunks(ctx, rawPath, tmpDir)

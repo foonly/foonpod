@@ -61,7 +61,7 @@ func main() {
 		segs, err = svc.AnalyzeAudioWithGemini(ctx, ep)
 	} else {
 		log.Printf("Using Whisper STT (%s) + LLM (%s)...", svc.STTModel, svc.LLMModel)
-		utts, tErr := svc.TranscribeAudio(ctx, ep.AudioURL)
+		utts, tErr := svc.TranscribeAudio(ctx, "", ep.AudioURL)
 		if tErr != nil {
 			log.Fatalf("transcription failed: %v", tErr)
 		}

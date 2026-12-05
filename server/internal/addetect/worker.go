@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/foonpod/foonpod/server/internal/audiocache"
 	"github.com/foonpod/foonpod/server/internal/config"
 	"github.com/foonpod/foonpod/server/internal/db"
 )
 
 type Service struct {
 	Store          *db.Store
+	AudioCache     *audiocache.Cache
 	GeminiAPIURL   string
 	GeminiAPIKey   string
 	GeminiModel    string
@@ -164,7 +166,7 @@ func (s *Service) AnalyzeEpisode(ctx context.Context, episodeID string) ([]db.Ep
 
 	// Stage 1: Cloud Whisper transcription of the actual audio stream
 	if len(utterances) == 0 {
-		utts, err := s.TranscribeAudio(ctx, ep.AudioURL)
+		utts, err := s.TranscribeAudio(ctx, ep.ID, ep.AudioURL)
 		if err != nil {
 			return nil, err
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/foonpod/foonpod/server/internal/addetect"
+	"github.com/foonpod/foonpod/server/internal/audiocache"
 	"github.com/foonpod/foonpod/server/internal/auth"
 	"github.com/foonpod/foonpod/server/internal/db"
 	"github.com/foonpod/foonpod/server/internal/feed"
@@ -35,6 +36,7 @@ type Server struct {
 	Auth        *auth.Service
 	Feed        *feed.Service
 	AdDetect    *addetect.Service
+	AudioCache  *audiocache.Cache
 	CORSOrigins string
 	StaticDir   string
 	EmbeddedFS  fs.FS
@@ -687,6 +689,35 @@ func (s *Server) handleStreamEpisode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	if s.AudioCache != nil {
+		cachedPath, err := s.AudioCache.Ensure(r.Context(), ep.ID, ep.AudioURL)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		f, err := os.Open(cachedPath)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to open cached audio")
+			return
+		}
+		defer f.Close()
+		stat, err := f.Stat()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to stat cached audio")
+			return
+		}
+		contentType := ep.AudioMIME
+		if contentType == "" {
+			contentType = "audio/mpeg"
+		}
+		w.Header().Set("Content-Type", contentType)
+		http.ServeContent(w, r, ep.ID+".audio", stat.ModTime(), f)
 		return
 	}
 

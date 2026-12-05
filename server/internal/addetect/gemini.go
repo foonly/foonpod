@@ -94,9 +94,18 @@ func (s *Service) AnalyzeAudioWithGemini(ctx context.Context, ep db.Episode) ([]
 	}
 	defer os.RemoveAll(tmpDir)
 
-	rawPath := filepath.Join(tmpDir, "source.audio")
-	if err := s.downloadFile(ctx, ep.AudioURL, rawPath); err != nil {
-		return nil, fmt.Errorf("download audio: %w", err)
+	var rawPath string
+	if s.AudioCache != nil && ep.ID != "" {
+		var err error
+		rawPath, err = s.AudioCache.Ensure(ctx, ep.ID, ep.AudioURL)
+		if err != nil {
+			return nil, fmt.Errorf("cache audio: %w", err)
+		}
+	} else {
+		rawPath = filepath.Join(tmpDir, "source.audio")
+		if err := s.downloadFile(ctx, ep.AudioURL, rawPath); err != nil {
+			return nil, fmt.Errorf("download audio: %w", err)
+		}
 	}
 
 	chunks, mimeType := prepareGeminiChunks(ctx, rawPath, tmpDir, ep.AudioMIME)
