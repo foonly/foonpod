@@ -85,3 +85,7 @@ Every push to `main` builds the embedded Linux `amd64` binary and deploys it to 
 | `FOONPOD_LLM_API_URL` | `https://api.groq.com/openai/v1/chat/completions` | Chat completions endpoint (Groq / OpenAI / Gemini / Ollama) |
 | `FOONPOD_LLM_MODEL` | `llama-3.3-70b-versatile` | LLM model used for ad classification |
 | `FOONPOD_AD_DETECT_AUTO_QUEUE` | `true` | Auto-analyze episodes when added to Up Next queue |
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE).
