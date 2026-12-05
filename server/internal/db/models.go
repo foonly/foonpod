@@ -43,8 +43,10 @@ type Episode struct {
 	AudioMIME     string           `json:"audio_mime"`
 	AudioBytes    int64            `json:"audio_bytes"`
 	DurationSec   int              `json:"duration_sec"`
-	ImageURL      string           `json:"image_url"`
-	PublishedAt   string           `json:"published_at"`
+	ImageURL       string           `json:"image_url"`
+	TranscriptURL  string           `json:"transcript_url,omitempty"`
+	TranscriptType string           `json:"transcript_type,omitempty"`
+	PublishedAt    string           `json:"published_at"`
 	CreatedAt     string           `json:"created_at"`
 	PlaybackState *PlaybackState   `json:"playback_state,omitempty"`
 	Segments      []EpisodeSegment `json:"segments,omitempty"`
@@ -69,4 +71,13 @@ type EpisodeSegment struct {
 	Source     string  `json:"source"`
 	Confidence float64 `json:"confidence"`
 	CreatedAt  string  `json:"created_at"`
+}
+
+type AdDetectionJob struct {
+	EpisodeID     string `json:"episode_id"`
+	Status        string `json:"status"`
+	Error         string `json:"error,omitempty"`
+	SegmentsFound int    `json:"segments_found"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }

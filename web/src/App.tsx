@@ -55,6 +55,7 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [refreshingPodcast, setRefreshingPodcast] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [detectStatusByEp, setDetectStatusByEp] = useState<Record<string, string>>({});
 
   const client = useMemo(() => {
     const c = new FoonpodClient();
@@ -291,6 +292,49 @@ export function App() {
     [client],
   );
 
+  const handleDetectAds = useCallback(
+    async (ep: Episode) => {
+      setDetectStatusByEp((m) => ({ ...m, [ep.id]: 'Detecting ads...' }));
+      try {
+        await client.triggerAdDetect(ep.id, true);
+        // Poll job status until completed or failed
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const res = await client.getAdDetectStatus(ep.id);
+          const status = res.job?.status;
+          if (status === 'completed') {
+            setDetectStatusByEp((m) => ({
+              ...m,
+              [ep.id]: `Found ${res.job?.segments_found ?? 0} ads`,
+            }));
+            if (selectedPodcastId) {
+              const eps = await client.listEpisodes(selectedPodcastId);
+              setEpisodesById((prev) => {
+                const next = { ...prev };
+                for (const item of eps) next[item.id] = item;
+                return next;
+              });
+            }
+            return;
+          }
+          if (status === 'failed') {
+            setDetectStatusByEp((m) => ({
+              ...m,
+              [ep.id]: `Failed: ${res.job?.error || 'error'}`,
+            }));
+            return;
+          }
+        }
+      } catch (err) {
+        setDetectStatusByEp((m) => ({
+          ...m,
+          [ep.id]: err instanceof Error ? err.message : 'Ad detect error',
+        }));
+      }
+    },
+    [client, selectedPodcastId],
+  );
+
   const handleUpdatePrefs = useCallback((next: UserPrefs) => {
     setPrefs(next);
     savePrefs(next);
@@ -444,6 +488,8 @@ export function App() {
                   onTogglePlayed={handleTogglePlayed}
                   onAddToQueue={handleAddToQueue}
                   onAddAdSegment={handleAddAdSegment}
+                  onDetectAds={(ep) => void handleDetectAds(ep)}
+                  detectStatusByEp={detectStatusByEp}
                 />
               ) : tab === 'library' ? (
                 <LibraryPage

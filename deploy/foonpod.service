@@ -18,6 +18,9 @@ Environment=FOONPOD_POLL_INTERVAL=30m
 Environment=FOONPOD_ALLOW_REGISTRATION=false
 Environment=FOONPOD_CORS_ORIGINS=https://foonpod.foonly.dev
 
+# Optional: Automated Ad Detection (defaults to Groq OpenAI-compatible API)
+# EnvironmentFile=-/etc/foonpod/ad-detect.env
+
 # Hardening
 NoNewPrivileges=true
 ProtectSystem=strict

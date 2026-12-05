@@ -157,20 +157,57 @@ func ParseFeed(feedURL string, r io.Reader) (db.Podcast, []db.Episode, error) {
 			desc = item.Content
 		}
 
+		// Extract Podcasting 2.0 <podcast:transcript url="..." type="..." /> if present
+		transcriptURL, transcriptType := extractTranscript(item)
+
 		episodes = append(episodes, db.Episode{
-			GUID:        guid,
-			Title:       strings.TrimSpace(item.Title),
-			Description: strings.TrimSpace(desc),
-			AudioURL:    audioURL,
-			AudioMIME:   audioMIME,
-			AudioBytes:  audioBytes,
-			DurationSec: durSec,
-			ImageURL:    epImage,
-			PublishedAt: pubAt,
+			GUID:           guid,
+			Title:          strings.TrimSpace(item.Title),
+			Description:    strings.TrimSpace(desc),
+			AudioURL:       audioURL,
+			AudioMIME:      audioMIME,
+			AudioBytes:     audioBytes,
+			DurationSec:    durSec,
+			ImageURL:       epImage,
+			TranscriptURL:  transcriptURL,
+			TranscriptType: transcriptType,
+			PublishedAt:    pubAt,
 		})
 	}
 
 	return podcast, episodes, nil
+}
+
+func extractTranscript(item *gofeed.Item) (string, string) {
+	if item == nil || item.Extensions == nil {
+		return "", ""
+	}
+	podExt, ok := item.Extensions["podcast"]
+	if !ok {
+		return "", ""
+	}
+	transcripts, ok := podExt["transcript"]
+	if !ok || len(transcripts) == 0 {
+		return "", ""
+	}
+	// Prefer SRT or VTT over plain text
+	bestURL := ""
+	bestType := ""
+	for _, t := range transcripts {
+		u := strings.TrimSpace(t.Attrs["url"])
+		typ := strings.ToLower(strings.TrimSpace(t.Attrs["type"]))
+		if u == "" {
+			continue
+		}
+		if strings.Contains(typ, "srt") || strings.Contains(typ, "vtt") || strings.Contains(typ, "subrip") {
+			return u, typ
+		}
+		if bestURL == "" {
+			bestURL = u
+			bestType = typ
+		}
+	}
+	return bestURL, bestType
 }
 
 func ParseDurationSec(raw string) int {

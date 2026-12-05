@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/foonpod/foonpod/server/internal/addetect"
 	"github.com/foonpod/foonpod/server/internal/auth"
 	"github.com/foonpod/foonpod/server/internal/config"
 	"github.com/foonpod/foonpod/server/internal/db"
@@ -34,16 +35,19 @@ func main() {
 	}
 
 	feedSvc := feed.NewService(store)
+	adDetectSvc := addetect.NewService(store, cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	feedSvc.StartPoller(ctx, cfg.PollInterval)
+	adDetectSvc.StartWorker(ctx)
 
 	apiServer := &httpapi.Server{
 		Store:       store,
 		Auth:        authSvc,
 		Feed:        feedSvc,
+		AdDetect:    adDetectSvc,
 		CORSOrigins: cfg.CORSOrigins,
 		StaticDir:   cfg.StaticDir,
 		EmbeddedFS:  webui.DistFS(),

@@ -8,6 +8,7 @@ import {
   Play,
   RefreshCw,
   Scissors,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { Episode, Podcast } from '../types';
@@ -29,6 +30,8 @@ export function PodcastDetailPage({
   onTogglePlayed,
   onAddToQueue,
   onAddAdSegment,
+  onDetectAds,
+  detectStatusByEp,
 }: {
   podcast: Podcast;
   episodes: Episode[];
@@ -44,6 +47,8 @@ export function PodcastDetailPage({
   onTogglePlayed: (ep: Episode) => void;
   onAddToQueue: (epId: string) => void;
   onAddAdSegment: (ep: Episode, startSec: number, endSec: number, label: string) => Promise<void>;
+  onDetectAds: (ep: Episode) => void;
+  detectStatusByEp: Record<string, string>;
 }) {
   const { currentEpisode, isPlaying, playEpisode, togglePlay } = usePlayer();
   const [filter, setFilter] = useState<'all' | 'unplayed' | 'downloaded'>('all');
@@ -184,6 +189,11 @@ export function PodcastDetailPage({
                         {ep.segments!.length} ad skip
                       </span>
                     )}
+                    {detectStatusByEp[ep.id] && (
+                      <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
+                        {detectStatusByEp[ep.id]}
+                      </span>
+                    )}
                   </div>
 
                   <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-zinc-500">
@@ -306,8 +316,17 @@ export function PodcastDetailPage({
 
                   <button
                     type="button"
+                    onClick={() => onDetectAds(ep)}
+                    title="Auto-detect ad segments"
+                    className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-indigo-300"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setSegmentEpId(segmentEpId === ep.id ? null : ep.id)}
-                    title="Mark ad skip segment"
+                    title="Mark ad skip segment manually"
                     className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-800 hover:text-amber-300"
                   >
                     <Scissors className="h-4 w-4" />

@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/foonpod/foonpod/server/internal/addetect"
 	"github.com/foonpod/foonpod/server/internal/auth"
 	"github.com/foonpod/foonpod/server/internal/db"
 	"github.com/foonpod/foonpod/server/internal/feed"
@@ -32,6 +33,7 @@ type Server struct {
 	Store       *db.Store
 	Auth        *auth.Service
 	Feed        *feed.Service
+	AdDetect    *addetect.Service
 	CORSOrigins string
 	StaticDir   string
 	EmbeddedFS  fs.FS
@@ -70,6 +72,8 @@ func (s *Server) Router() http.Handler {
 			r.Get("/episodes/{id}/stream", s.handleStreamEpisode)
 			r.Get("/episodes/{id}/segments", s.handleListSegments)
 			r.Post("/episodes/{id}/segments", s.handleCreateSegment)
+			r.Post("/episodes/{id}/detect-ads", s.handleTriggerAdDetect)
+			r.Get("/episodes/{id}/detect-ads", s.handleGetAdDetectStatus)
 
 			r.Get("/queue", s.handleGetQueue)
 			r.Put("/queue", s.handleReplaceQueue)
@@ -378,9 +382,11 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.QueueUpdate != nil {
-		if _, _, err := s.Store.ReplaceQueueLWW(r.Context(), u.ID, req.QueueUpdate.EpisodeIDs, req.QueueUpdate.UpdatedAt); err != nil {
+		if savedIDs, applied, err := s.Store.ReplaceQueueLWW(r.Context(), u.ID, req.QueueUpdate.EpisodeIDs, req.QueueUpdate.UpdatedAt); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
+		} else if applied {
+			s.autoEnqueueQueuedEpisodes(r.Context(), savedIDs)
 		}
 	}
 
@@ -443,9 +449,64 @@ func (s *Server) handleReplaceQueue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if applied {
+		s.autoEnqueueQueuedEpisodes(r.Context(), ids)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"applied":     applied,
 		"episode_ids": ids,
+	})
+}
+
+func (s *Server) autoEnqueueQueuedEpisodes(ctx context.Context, episodeIDs []string) {
+	if s.AdDetect == nil || !s.AdDetect.IsConfigured() || !s.AdDetect.AutoQueue {
+		return
+	}
+	for _, epID := range episodeIDs {
+		_, _ = s.AdDetect.Enqueue(ctx, epID, false)
+	}
+}
+
+func (s *Server) handleTriggerAdDetect(w http.ResponseWriter, r *http.Request) {
+	if s.AdDetect == nil || !s.AdDetect.IsConfigured() {
+		writeError(w, http.StatusServiceUnavailable, "ad detection is not configured on the server (set FOONPOD_STT_API_KEY)")
+		return
+	}
+	epID := chi.URLParam(r, "id")
+	if _, err := s.Store.GetEpisode(r.Context(), epID); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "episode not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	force := r.URL.Query().Get("force") == "true"
+	job, err := s.AdDetect.Enqueue(r.Context(), epID, force)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
+}
+
+func (s *Server) handleGetAdDetectStatus(w http.ResponseWriter, r *http.Request) {
+	epID := chi.URLParam(r, "id")
+	job, err := s.Store.GetAdJob(r.Context(), epID)
+	if errors.Is(err, db.ErrNotFound) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"configured": s.AdDetect != nil && s.AdDetect.IsConfigured(),
+			"job":        nil,
+		})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"configured": s.AdDetect != nil && s.AdDetect.IsConfigured(),
+		"job":        job,
 	})
 }
 

@@ -177,4 +177,21 @@ export class FoonpodClient {
     );
     return res.segment;
   }
+
+  async triggerAdDetect(
+    episodeId: string,
+    force = false,
+  ): Promise<{ job: { episode_id: string; status: string; error?: string; segments_found: number } }> {
+    return this.request(
+      `/api/v1/episodes/${encodeURIComponent(episodeId)}/detect-ads${force ? '?force=true' : ''}`,
+      { method: 'POST' },
+    );
+  }
+
+  async getAdDetectStatus(episodeId: string): Promise<{
+    configured: boolean;
+    job: { episode_id: string; status: string; error?: string; segments_found: number } | null;
+  }> {
+    return this.request(`/api/v1/episodes/${encodeURIComponent(episodeId)}/detect-ads`);
+  }
 }

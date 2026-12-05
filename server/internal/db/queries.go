@@ -218,8 +218,8 @@ func (s *Store) UpsertEpisodes(ctx context.Context, podcastID string, episodes [
 	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO episodes (id, podcast_id, guid, title, description, audio_url, audio_mime, audio_bytes, duration_sec, image_url, published_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO episodes (id, podcast_id, guid, title, description, audio_url, audio_mime, audio_bytes, duration_sec, image_url, transcript_url, transcript_type, published_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(podcast_id, guid) DO UPDATE SET
 			title = excluded.title,
 			description = excluded.description,
@@ -228,6 +228,8 @@ func (s *Store) UpsertEpisodes(ctx context.Context, podcastID string, episodes [
 			audio_bytes = CASE WHEN excluded.audio_bytes > 0 THEN excluded.audio_bytes ELSE episodes.audio_bytes END,
 			duration_sec = CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE episodes.duration_sec END,
 			image_url = CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE episodes.image_url END,
+			transcript_url = CASE WHEN excluded.transcript_url != '' THEN excluded.transcript_url ELSE episodes.transcript_url END,
+			transcript_type = CASE WHEN excluded.transcript_type != '' THEN excluded.transcript_type ELSE episodes.transcript_type END,
 			published_at = excluded.published_at
 	`)
 	if err != nil {
@@ -248,7 +250,7 @@ func (s *Store) UpsertEpisodes(ctx context.Context, podcastID string, episodes [
 		if _, err := stmt.ExecContext(ctx,
 			id, podcastID, ep.GUID, ep.Title, ep.Description,
 			ep.AudioURL, ep.AudioMIME, ep.AudioBytes, ep.DurationSec,
-			ep.ImageURL, ep.PublishedAt, now,
+			ep.ImageURL, ep.TranscriptURL, ep.TranscriptType, ep.PublishedAt, now,
 		); err != nil {
 			return count, err
 		}
@@ -329,11 +331,11 @@ func (s *Store) ListPodcastEpisodes(ctx context.Context, userID, podcastID strin
 func (s *Store) GetEpisode(ctx context.Context, episodeID string) (Episode, error) {
 	var ep Episode
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT id, podcast_id, guid, title, description, audio_url, audio_mime, audio_bytes, duration_sec, image_url, published_at, created_at
+		SELECT id, podcast_id, guid, title, description, audio_url, audio_mime, audio_bytes, duration_sec, image_url, transcript_url, transcript_type, published_at, created_at
 		FROM episodes WHERE id = ?
 	`, episodeID).Scan(
 		&ep.ID, &ep.PodcastID, &ep.GUID, &ep.Title, &ep.Description, &ep.AudioURL,
-		&ep.AudioMIME, &ep.AudioBytes, &ep.DurationSec, &ep.ImageURL, &ep.PublishedAt, &ep.CreatedAt,
+		&ep.AudioMIME, &ep.AudioBytes, &ep.DurationSec, &ep.ImageURL, &ep.TranscriptURL, &ep.TranscriptType, &ep.PublishedAt, &ep.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ep, ErrNotFound
@@ -530,6 +532,102 @@ func (s *Store) CreateSegment(ctx context.Context, seg EpisodeSegment) (EpisodeS
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, seg.ID, seg.EpisodeID, seg.StartSec, seg.EndSec, seg.Kind, seg.Label, seg.Source, seg.Confidence, seg.CreatedAt)
 	return seg, err
+}
+
+func (s *Store) ReplaceAutoSegments(ctx context.Context, episodeID string, segments []EpisodeSegment) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Preserve manual & chapter segments; replace only previous auto-detected ad segments
+	if _, err := tx.ExecContext(ctx, `DELETE FROM episode_segments WHERE episode_id = ? AND source = 'auto'`, episodeID); err != nil {
+		return err
+	}
+	now := NowUTC()
+	for _, seg := range segments {
+		id := seg.ID
+		if id == "" {
+			id = uuid.NewString()
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO episode_segments (id, episode_id, start_sec, end_sec, kind, label, source, confidence, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, 'auto', ?, ?)
+		`, id, episodeID, seg.StartSec, seg.EndSec, seg.Kind, seg.Label, seg.Confidence, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) EnqueueAdJob(ctx context.Context, episodeID string, force bool) (AdDetectionJob, error) {
+	now := NowUTC()
+	existing, err := s.GetAdJob(ctx, episodeID)
+	if err == nil && !force {
+		if existing.Status == "pending" || existing.Status == "running" || existing.Status == "completed" {
+			return existing, nil
+		}
+	}
+	job := AdDetectionJob{
+		EpisodeID: episodeID,
+		Status:    "pending",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO ad_detection_jobs (episode_id, status, error, segments_found, created_at, updated_at)
+		VALUES (?, 'pending', '', 0, ?, ?)
+		ON CONFLICT(episode_id) DO UPDATE SET
+			status = 'pending',
+			error = '',
+			segments_found = 0,
+			updated_at = excluded.updated_at
+	`, episodeID, now, now)
+	return job, err
+}
+
+func (s *Store) GetAdJob(ctx context.Context, episodeID string) (AdDetectionJob, error) {
+	var j AdDetectionJob
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT episode_id, status, error, segments_found, created_at, updated_at
+		FROM ad_detection_jobs WHERE episode_id = ?
+	`, episodeID).Scan(&j.EpisodeID, &j.Status, &j.Error, &j.SegmentsFound, &j.CreatedAt, &j.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return j, ErrNotFound
+	}
+	return j, err
+}
+
+func (s *Store) ClaimNextAdJob(ctx context.Context) (AdDetectionJob, error) {
+	var j AdDetectionJob
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT episode_id, status, error, segments_found, created_at, updated_at
+		FROM ad_detection_jobs
+		WHERE status = 'pending'
+		ORDER BY created_at ASC
+		LIMIT 1
+	`).Scan(&j.EpisodeID, &j.Status, &j.Error, &j.SegmentsFound, &j.CreatedAt, &j.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return j, ErrNotFound
+	}
+	if err != nil {
+		return j, err
+	}
+	now := NowUTC()
+	j.Status = "running"
+	j.UpdatedAt = now
+	_, err = s.DB.ExecContext(ctx, `UPDATE ad_detection_jobs SET status = 'running', updated_at = ? WHERE episode_id = ?`, now, j.EpisodeID)
+	return j, err
+}
+
+func (s *Store) FinishAdJob(ctx context.Context, episodeID, status, errMsg string, segmentsFound int) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE ad_detection_jobs
+		SET status = ?, error = ?, segments_found = ?, updated_at = ?
+		WHERE episode_id = ?
+	`, status, errMsg, segmentsFound, NowUTC(), episodeID)
+	return err
 }
 
 type SyncDeltaResult struct {

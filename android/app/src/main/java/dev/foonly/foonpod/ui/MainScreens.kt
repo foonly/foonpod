@@ -213,6 +213,9 @@ fun PodcastDetailScreen(
                             }
                         }
 
+                        IconButton(onClick = { scope.launch { runCatching { repository.triggerAdDetect(ep.episode.id) } } }) {
+                            Icon(Icons.Default.AutoFixHigh, contentDescription = "Detect Ads")
+                        }
                         IconButton(onClick = { scope.launch { repository.addToQueue(ep.episode.id) } }) {
                             Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to Queue")
                         }

@@ -221,6 +221,11 @@ class FoonpodRepository(
         syncNow(full = false)
     }
 
+    suspend fun triggerAdDetect(episodeId: String) {
+        val session = prefs.getSession() ?: return
+        api.triggerAdDetect(session.serverUrl, session.token, episodeId)
+    }
+
     suspend fun searchPodcasts(query: String): List<SearchResultDto> {
         val session = prefs.getSession() ?: return emptyList()
         return api.search(session.serverUrl, session.token, query)
