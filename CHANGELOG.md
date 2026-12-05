@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 (2026-12-05)
+
+#### Features
+
+- add auto-delete played downloads and download manager on web and android (8d80601)
+
 ## 0.8.0 (2026-12-05)
 
 #### Features
