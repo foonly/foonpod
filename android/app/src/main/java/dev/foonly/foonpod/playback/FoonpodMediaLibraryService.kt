@@ -1,5 +1,7 @@
 package dev.foonly.foonpod.playback
 
+import android.app.PendingIntent
+import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -15,6 +17,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import dev.foonly.foonpod.FoonpodApp
+import dev.foonly.foonpod.MainActivity
 import dev.foonly.foonpod.R
 import dev.foonly.foonpod.data.FoonpodRepository
 import com.google.common.collect.ImmutableList
@@ -93,8 +96,18 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
             player.setPlaybackSpeed(prefs.playbackSpeed)
         }
 
+        val sessionActivityIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
         val customButtons = buildCustomButtons()
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, LibraryCallback())
+            .setSessionActivity(sessionActivityIntent)
             .setCustomLayout(customButtons)
             .build()
 
