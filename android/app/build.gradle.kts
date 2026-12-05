@@ -17,6 +17,14 @@ val appVersionName: String = run {
     }
 }
 
+val appVersionCode: Int = run {
+    val parts = appVersionName.substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
+    val major = parts.getOrElse(0) { 0 }
+    val minor = parts.getOrElse(1) { 1 }
+    val patch = parts.getOrElse(2) { 0 }
+    (major * 10000 + minor * 100 + patch).coerceAtLeast(1)
+}
+
 android {
     namespace = "dev.foonly.foonpod"
     compileSdk = 35
@@ -25,10 +33,22 @@ android {
         applicationId = "dev.foonly.foonpod"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = appVersionCode
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -38,6 +58,7 @@ android {
         release {
             isMinifyEnabled = false
             manifestPlaceholders["usesCleartextTraffic"] = "false"
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

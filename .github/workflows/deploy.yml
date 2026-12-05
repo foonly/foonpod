@@ -115,14 +115,27 @@ jobs:
 
       - name: Build Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ../version.json)
-          gradle testDebugUnitTest assembleDebug -PfoonpodVersion="${VERSION}" --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../release-assets/foonpod-android-debug.apk
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/foonpod-release.keystore
+            export ANDROID_KEYSTORE_PATH=/tmp/foonpod-release.keystore
+            gradle testDebugUnitTest assembleRelease -PfoonpodVersion="${VERSION}" --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "../release-assets/foonpod-android-v${VERSION}.apk"
+            rm -f /tmp/foonpod-release.keystore
+          else
+            gradle testDebugUnitTest assembleDebug -PfoonpodVersion="${VERSION}" --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "../release-assets/foonpod-android-v${VERSION}-debug.apk"
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             release-assets/foonpod
-            release-assets/foonpod-android-debug.apk
+            release-assets/foonpod-android-*.apk
