@@ -17,13 +17,20 @@ class FoonpodRepository(
 ) {
     val dao: FoonpodDao = db.dao()
 
-    suspend fun login(serverUrl: String, username: String, password: String, register: Boolean): UserSession {
+    suspend fun login(
+        serverUrl: String,
+        username: String,
+        password: String,
+        register: Boolean,
+        inviteCode: String = ""
+    ): UserSession {
         val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" }
         val req = AuthRequestDto(
             username = username.trim(),
             password = password,
             deviceName = deviceName,
-            platform = "android"
+            platform = "android",
+            inviteCode = inviteCode.trim()
         )
         val res = if (register) api.register(serverUrl, req) else api.login(serverUrl, req)
         val session = UserSession(

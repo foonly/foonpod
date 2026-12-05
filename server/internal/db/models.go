@@ -97,3 +97,13 @@ type EpisodeTranscript struct {
 	Utterances []TranscriptUtterance `json:"utterances"`
 	CreatedAt  string                `json:"created_at"`
 }
+
+type Invite struct {
+	Code           string  `json:"code"`
+	CreatedByID    string  `json:"created_by_user_id"`
+	Note           string  `json:"note"`
+	UsedByUserID   *string `json:"used_by_user_id,omitempty"`
+	UsedByUsername string  `json:"used_by_username,omitempty"`
+	UsedAt         *string `json:"used_at,omitempty"`
+	CreatedAt      string  `json:"created_at"`
+}

@@ -102,6 +102,7 @@ export function App() {
   const [refreshingPodcast, setRefreshingPodcast] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [detectStatusByEp, setDetectStatusByEp] = useState<Record<string, string>>({});
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const client = useMemo(() => {
     const c = new FoonpodClient();
@@ -120,6 +121,7 @@ export function App() {
   const handleSignOut = useCallback(() => {
     saveSession(null);
     setSession(null);
+    setIsAdmin(false);
     setPodcasts([]);
     setEpisodesById({});
     setQueueIds([]);
@@ -197,6 +199,13 @@ export function App() {
   // Initial sync + periodic background sync + window focus sync
   useEffect(() => {
     if (!session) return;
+    if (window.location.hash.startsWith('#/invite/')) {
+      window.history.replaceState(null, '', '#/library');
+    }
+    void client
+      .me()
+      .then((res) => setIsAdmin(Boolean(res.is_admin)))
+      .catch(() => {});
     void syncWithServer(true);
     const interval = window.setInterval(() => void syncWithServer(false), 60_000);
     const onFocus = () => void syncWithServer(false);
@@ -610,6 +619,8 @@ export function App() {
               ) : (
                 <SettingsPage
                   session={session}
+                  isAdmin={isAdmin}
+                  client={client}
                   prefs={prefs}
                   downloadedEpisodes={Array.from(downloadedIds)
                     .map((id) => episodesById[id])

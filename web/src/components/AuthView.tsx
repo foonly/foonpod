@@ -3,12 +3,22 @@ import { Headphones, Loader2 } from 'lucide-react';
 import { FoonpodClient } from '../api/client';
 import type { AuthSession } from '../types';
 
+function parseInviteFromHash(): string {
+  const clean = window.location.hash.replace(/^#\/?/, '').trim();
+  if (clean.startsWith('invite/')) {
+    return decodeURIComponent(clean.slice('invite/'.length)).trim();
+  }
+  return '';
+}
+
 export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthSession) => void }) {
+  const initialInvite = parseInviteFromHash();
   const [serverUrl, setServerUrl] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [deviceName, setDeviceName] = useState('Linux Desktop');
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [deviceName, setDeviceName] = useState('Web Browser');
+  const [inviteCode, setInviteCode] = useState(initialInvite);
+  const [mode, setMode] = useState<'login' | 'register'>(initialInvite ? 'register' : 'login');
   const [allowRegister, setAllowRegister] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -36,7 +46,7 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
       const client = new FoonpodClient(serverUrl);
       const res =
         mode === 'register'
-          ? await client.register(username, password, deviceName)
+          ? await client.register(username, password, deviceName, inviteCode.trim())
           : await client.login(username, password, deviceName);
       onAuthenticated({
         token: res.token,
@@ -114,6 +124,22 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
             />
           </div>
 
+          {mode === 'register' && !needsSetup && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-zinc-400">
+                Invite Code {allowRegister ? '(optional)' : ''}
+              </label>
+              <input
+                type="text"
+                required={!allowRegister}
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                placeholder="XXXX-XXXX-XXXX"
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm uppercase text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          )}
+
           {error && (
             <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
               {error}
@@ -130,7 +156,7 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
           </button>
         </form>
 
-        {allowRegister && !needsSetup && (
+        {!needsSetup && (
           <div className="mt-4 text-center text-xs text-zinc-400">
             {mode === 'login' ? (
               <button
@@ -138,7 +164,7 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
                 onClick={() => setMode('register')}
                 className="text-indigo-400 hover:underline"
               >
-                Need an account? Register
+                {allowRegister ? 'Need an account? Register' : 'Have an invite code? Create account'}
               </button>
             ) : (
               <button

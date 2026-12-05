@@ -95,13 +95,55 @@ func TestEndToEndSyncAndSegments(t *testing.T) {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &regResp)
 
-	// Second registration should be blocked when AllowRegistration=false
+	// Second registration without invite code should be blocked when AllowRegistration=false
 	rec2 := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
 		"username": "bob",
 		"password": "supersecret",
 	})
 	if rec2.Code != http.StatusBadRequest {
-		t.Fatalf("expected second registration to be rejected, got %d", rec2.Code)
+		t.Fatalf("expected second registration without invite to be rejected, got %d", rec2.Code)
+	}
+
+	// Admin creates a single-use invite code
+	invRec := doJSON(t, router, http.MethodPost, "/api/v1/invites", regResp.Token, map[string]string{
+		"note": "For Bob",
+	})
+	if invRec.Code != http.StatusCreated {
+		t.Fatalf("create invite failed: %d %s", invRec.Code, invRec.Body.String())
+	}
+	var invResp struct {
+		Invite db.Invite `json:"invite"`
+	}
+	_ = json.Unmarshal(invRec.Body.Bytes(), &invResp)
+
+	// Bob registers using the invite code
+	bobRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+		"username":    "bob",
+		"password":    "supersecret",
+		"invite_code": invResp.Invite.Code,
+	})
+	if bobRec.Code != http.StatusCreated {
+		t.Fatalf("invite registration failed: %d %s", bobRec.Code, bobRec.Body.String())
+	}
+	var bobAuth struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(bobRec.Body.Bytes(), &bobAuth)
+
+	// Reusing the same invite code must fail
+	charlieRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+		"username":    "charlie",
+		"password":    "supersecret",
+		"invite_code": invResp.Invite.Code,
+	})
+	if charlieRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected reused invite code to fail, got %d", charlieRec.Code)
+	}
+
+	// Non-admin (Bob) cannot create invites
+	bobInvRec := doJSON(t, router, http.MethodPost, "/api/v1/invites", bobAuth.Token, map[string]string{"note": "nope"})
+	if bobInvRec.Code != http.StatusForbidden {
+		t.Fatalf("expected non-admin invite creation to return 403, got %d", bobInvRec.Code)
 	}
 
 	// Login from a second device (Android)

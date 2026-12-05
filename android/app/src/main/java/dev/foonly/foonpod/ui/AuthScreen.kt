@@ -65,6 +65,7 @@ fun AuthScreen(
     var serverUrl by remember { mutableStateOf("https://foonpod.foonly.dev") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var inviteCode by remember { mutableStateOf("") }
     var isRegister by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -77,7 +78,7 @@ fun AuthScreen(
             busy = true
             error = null
             try {
-                repository.login(serverUrl, username, password, isRegister)
+                repository.login(serverUrl, username, password, isRegister, inviteCode)
                 onSignedIn()
             } catch (e: Exception) {
                 error = e.message ?: "Sign in failed"
@@ -153,9 +154,9 @@ fun AuthScreen(
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
                         autoCorrectEnabled = false,
-                        imeAction = ImeAction.Done
+                        imeAction = if (isRegister) ImeAction.Next else ImeAction.Done
                     ),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    keyboardActions = KeyboardActions(onDone = { if (!isRegister) submit() }),
                     modifier = Modifier
                         .fillMaxWidth()
                         .autofillField(
@@ -163,6 +164,23 @@ fun AuthScreen(
                             onFill = { password = it }
                         )
                 )
+
+                if (isRegister) {
+                    OutlinedTextField(
+                        value = inviteCode,
+                        onValueChange = { inviteCode = it },
+                        label = { Text("Invite Code") },
+                        placeholder = { Text("XXXX-XXXX-XXXX") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 if (error != null) {
                     Text(
@@ -188,7 +206,7 @@ fun AuthScreen(
                     onClick = { isRegister = !isRegister },
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
-                    Text(if (isRegister) "Have an account? Sign in" else "First-time setup? Create account")
+                    Text(if (isRegister) "Have an account? Sign in" else "Have an invite code? Create account")
                 }
             }
         }

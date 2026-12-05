@@ -57,6 +57,9 @@ func (s *Server) Router() http.Handler {
 			r.Use(s.authMiddleware)
 
 			r.Get("/auth/me", s.handleMe)
+			r.Get("/invites", s.handleListInvites)
+			r.Post("/invites", s.handleCreateInvite)
+			r.Delete("/invites/{code}", s.handleDeleteInvite)
 
 			r.Get("/podcasts", s.handleListPodcasts)
 			r.Post("/podcasts", s.handleSubscribePodcast)
@@ -168,6 +171,7 @@ type authPayload struct {
 	Password   string `json:"password"`
 	DeviceName string `json:"device_name"`
 	Platform   string `json:"platform"`
+	InviteCode string `json:"invite_code"`
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +180,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	user, dev, token, err := s.Auth.Register(r.Context(), req.Username, req.Password, req.DeviceName, req.Platform)
+	user, dev, token, err := s.Auth.Register(r.Context(), req.Username, req.Password, req.DeviceName, req.Platform, req.InviteCode)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -207,10 +211,72 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	isAdmin, _ := s.Store.IsAdminUser(r.Context(), u.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":   currentUser(r.Context()),
-		"device": currentDevice(r.Context()),
+		"user":     u,
+		"device":   currentDevice(r.Context()),
+		"is_admin": isAdmin,
 	})
+}
+
+func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	isAdmin, err := s.Store.IsAdminUser(r.Context(), u.ID)
+	if err != nil || !isAdmin {
+		writeError(w, http.StatusForbidden, "admin only")
+		return
+	}
+	invites, err := s.Store.ListInvites(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": invites})
+}
+
+func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	isAdmin, err := s.Store.IsAdminUser(r.Context(), u.ID)
+	if err != nil || !isAdmin {
+		writeError(w, http.StatusForbidden, "admin only")
+		return
+	}
+	var req struct {
+		Note string `json:"note"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	code, err := auth.GenerateInviteCode()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	inv, err := s.Store.CreateInvite(r.Context(), code, u.ID, req.Note)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"invite": inv})
+}
+
+func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	isAdmin, err := s.Store.IsAdminUser(r.Context(), u.ID)
+	if err != nil || !isAdmin {
+		writeError(w, http.StatusForbidden, "admin only")
+		return
+	}
+	code := chi.URLParam(r, "code")
+	if err := s.Store.DeleteInvite(r.Context(), code); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "invite not found or already used")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleListPodcasts(w http.ResponseWriter, r *http.Request) {

@@ -2,6 +2,7 @@ import type {
   AuthSession,
   Episode,
   EpisodeSegment,
+  Invite,
   PlaybackState,
   Podcast,
   SearchResult,
@@ -71,12 +72,18 @@ export class FoonpodClient {
     return this.request('/api/v1/auth/status');
   }
 
-  async register(username: string, password: string, deviceName: string) {
+  async register(username: string, password: string, deviceName: string, inviteCode = '') {
     return this.request<{ token: string; device_id: string; user: AuthSession['user'] }>(
       '/api/v1/auth/register',
       {
         method: 'POST',
-        body: JSON.stringify({ username, password, device_name: deviceName, platform: 'web' }),
+        body: JSON.stringify({
+          username,
+          password,
+          device_name: deviceName,
+          platform: 'web',
+          invite_code: inviteCode,
+        }),
       },
     );
   }
@@ -89,6 +96,27 @@ export class FoonpodClient {
         body: JSON.stringify({ username, password, device_name: deviceName, platform: 'web' }),
       },
     );
+  }
+
+  async me(): Promise<{ user: AuthSession['user']; is_admin: boolean }> {
+    return this.request('/api/v1/auth/me');
+  }
+
+  async listInvites(): Promise<Invite[]> {
+    const res = await this.request<{ invites: Invite[] }>('/api/v1/invites');
+    return res.invites ?? [];
+  }
+
+  async createInvite(note: string): Promise<Invite> {
+    const res = await this.request<{ invite: Invite }>('/api/v1/invites', {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+    return res.invite;
+  }
+
+  async deleteInvite(code: string): Promise<void> {
+    await this.request(`/api/v1/invites/${encodeURIComponent(code)}`, { method: 'DELETE' });
   }
 
   async listPodcasts(): Promise<Podcast[]> {

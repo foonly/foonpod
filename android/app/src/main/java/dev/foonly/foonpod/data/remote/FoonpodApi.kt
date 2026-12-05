@@ -19,7 +19,8 @@ data class AuthRequestDto(
     val username: String,
     val password: String,
     @SerialName("device_name") val deviceName: String,
-    val platform: String = "android"
+    val platform: String = "android",
+    @SerialName("invite_code") val inviteCode: String = ""
 )
 
 @Serializable

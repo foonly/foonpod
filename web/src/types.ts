@@ -107,3 +107,13 @@ export interface EpisodeTranscript {
   utterances: TranscriptUtterance[];
   created_at: string;
 }
+
+export interface Invite {
+  code: string;
+  created_by_user_id: string;
+  note: string;
+  used_by_user_id?: string | null;
+  used_by_username?: string;
+  used_at?: string | null;
+  created_at: string;
+}

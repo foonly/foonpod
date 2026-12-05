@@ -1,5 +1,7 @@
-import { Download, HardDrive, LogOut, Scissors, Trash2 } from 'lucide-react';
-import type { AuthSession, Episode, Podcast } from '../types';
+import { useEffect, useState } from 'react';
+import { Check, Copy, Download, HardDrive, LogOut, Scissors, Trash2, UserPlus } from 'lucide-react';
+import type { FoonpodClient } from '../api/client';
+import type { AuthSession, Episode, Invite, Podcast } from '../types';
 import type { UserPrefs } from '../storage/offlineStore';
 
 function formatBytes(bytes: number): string {
@@ -10,6 +12,8 @@ function formatBytes(bytes: number): string {
 
 export function SettingsPage({
   session,
+  isAdmin,
+  client,
   prefs,
   downloadedEpisodes,
   podcastsById,
@@ -21,6 +25,8 @@ export function SettingsPage({
   onSignOut,
 }: {
   session: AuthSession;
+  isAdmin: boolean;
+  client: FoonpodClient;
   prefs: UserPrefs;
   downloadedEpisodes: Episode[];
   podcastsById: Record<string, Podcast>;
@@ -32,6 +38,51 @@ export function SettingsPage({
   onSignOut: () => void;
 }) {
   const totalBytes = downloadedEpisodes.reduce((sum, ep) => sum + (ep.audio_bytes || 0), 0);
+  const [invites, setInvites] = useState<Invite[]>([]);
+  const [inviteNote, setInviteNote] = useState('');
+  const [creatingInvite, setCreatingInvite] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    void client
+      .listInvites()
+      .then(setInvites)
+      .catch(() => {});
+  }, [client, isAdmin]);
+
+  async function handleCreateInvite(e: React.FormEvent) {
+    e.preventDefault();
+    setInviteError(null);
+    setCreatingInvite(true);
+    try {
+      const inv = await client.createInvite(inviteNote.trim());
+      setInvites((prev) => [inv, ...prev]);
+      setInviteNote('');
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : 'Failed to create invite');
+    } finally {
+      setCreatingInvite(false);
+    }
+  }
+
+  async function handleDeleteInvite(code: string) {
+    try {
+      await client.deleteInvite(code);
+      setInvites((prev) => prev.filter((i) => i.code !== code));
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : 'Failed to revoke invite');
+    }
+  }
+
+  function handleCopyInviteLink(code: string) {
+    const base = session.serverUrl || window.location.origin;
+    const url = `${base.replace(/\/+$/, '')}/#/invite/${encodeURIComponent(code)}`;
+    void navigator.clipboard.writeText(url);
+    setCopiedCode(code);
+    window.setTimeout(() => setCopiedCode((cur) => (cur === code ? null : cur)), 2000);
+  }
   return (
     <div className="max-w-2xl space-y-6">
       <div>
@@ -183,6 +234,103 @@ export function SettingsPage({
           </div>
         )}
       </div>
+
+      {/* Admin Invites */}
+      {isAdmin && (
+        <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+          <div className="flex items-start gap-3">
+            <UserPlus className="mt-0.5 h-5 w-5 text-indigo-400" />
+            <div>
+              <div className="text-sm font-medium text-white">Invite Friends &amp; Family</div>
+              <p className="text-xs text-zinc-400">
+                Generate single-use invite links so others can create their own account on this server.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleCreateInvite} className="flex gap-2">
+            <input
+              type="text"
+              value={inviteNote}
+              onChange={(e) => setInviteNote(e.target.value)}
+              placeholder="Optional note (e.g. Mom, Alex)"
+              className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={creatingInvite}
+              className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {creatingInvite ? 'Creating...' : 'Create Invite'}
+            </button>
+          </form>
+
+          {inviteError && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              {inviteError}
+            </div>
+          )}
+
+          {invites.length > 0 && (
+            <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/60">
+              {invites.map((inv) => {
+                const isUsed = Boolean(inv.used_at);
+                return (
+                  <div
+                    key={inv.code}
+                    className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-medium text-zinc-200">{inv.code}</span>
+                        {inv.note && <span className="truncate text-zinc-400">· {inv.note}</span>}
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        {isUsed ? (
+                          <span className="text-emerald-400">
+                            Used by {inv.used_by_username || 'user'}
+                          </span>
+                        ) : (
+                          <span>Unused</span>
+                        )}
+                      </div>
+                    </div>
+                    {!isUsed && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyInviteLink(inv.code)}
+                          className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-200 hover:border-indigo-500 hover:text-white"
+                        >
+                          {copiedCode === inv.code ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-400" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Copy Link
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteInvite(inv.code)}
+                          title="Revoke invite"
+                          className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-red-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* OPML Export & Sign Out */}
       <div className="flex flex-wrap gap-3">

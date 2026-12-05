@@ -708,6 +708,88 @@ func (s *Store) GetTranscript(ctx context.Context, episodeID string) (EpisodeTra
 	return t, nil
 }
 
+func (s *Store) IsAdminUser(ctx context.Context, userID string) (bool, error) {
+	var firstID string
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).Scan(&firstID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return firstID == userID, nil
+}
+
+func (s *Store) CreateInvite(ctx context.Context, code, createdByID, note string) (Invite, error) {
+	inv := Invite{
+		Code:        strings.TrimSpace(code),
+		CreatedByID: createdByID,
+		Note:        strings.TrimSpace(note),
+		CreatedAt:   NowUTC(),
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO invites (code, created_by_user_id, note, created_at)
+		VALUES (?, ?, ?, ?)
+	`, inv.Code, inv.CreatedByID, inv.Note, inv.CreatedAt)
+	return inv, err
+}
+
+func (s *Store) ListInvites(ctx context.Context) ([]Invite, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT i.code, i.created_by_user_id, i.note, i.used_by_user_id, COALESCE(u.username, ''), i.used_at, i.created_at
+		FROM invites i
+		LEFT JOIN users u ON u.id = i.used_by_user_id
+		ORDER BY i.created_at DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Invite{}
+	for rows.Next() {
+		var inv Invite
+		if err := rows.Scan(&inv.Code, &inv.CreatedByID, &inv.Note, &inv.UsedByUserID, &inv.UsedByUsername, &inv.UsedAt, &inv.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, inv)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteInvite(ctx context.Context, code string) error {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM invites WHERE code = ? AND used_at IS NULL`, strings.TrimSpace(code))
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) CheckUnusedInvite(ctx context.Context, code string) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM invites WHERE code = ? AND used_at IS NULL`, strings.TrimSpace(code)).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) MarkInviteUsed(ctx context.Context, code, userID string) error {
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE invites SET used_by_user_id = ?, used_at = ?
+		WHERE code = ? AND used_at IS NULL
+	`, userID, NowUTC(), strings.TrimSpace(code))
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("invite code already used or invalid")
+	}
+	return nil
+}
+
 type SyncDeltaResult struct {
 	ServerTime     string           `json:"server_time"`
 	Podcasts       []Podcast        `json:"podcasts"`

@@ -62,8 +62,18 @@ func (s *Service) BootstrapAdmin(ctx context.Context, username, password string)
 	return err
 }
 
-func (s *Service) Register(ctx context.Context, username, password, deviceName, platform string) (db.User, db.Device, string, error) {
+func GenerateInviteCode() (string, error) {
+	buf := make([]byte, 6)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	h := strings.ToUpper(hex.EncodeToString(buf))
+	return h[:4] + "-" + h[4:8] + "-" + h[8:12], nil
+}
+
+func (s *Service) Register(ctx context.Context, username, password, deviceName, platform, inviteCode string) (db.User, db.Device, string, error) {
 	username = strings.TrimSpace(username)
+	inviteCode = strings.TrimSpace(inviteCode)
 	if len(username) < 2 || len(password) < 6 {
 		return db.User{}, db.Device{}, "", errors.New("username must be >= 2 chars and password >= 6 chars")
 	}
@@ -72,8 +82,20 @@ func (s *Service) Register(ctx context.Context, username, password, deviceName, 
 	if err != nil {
 		return db.User{}, db.Device{}, "", err
 	}
+
+	usingInvite := false
 	if count > 0 && !s.AllowRegistration {
-		return db.User{}, db.Device{}, "", errors.New("registration is disabled")
+		if inviteCode == "" {
+			return db.User{}, db.Device{}, "", errors.New("registration is invite-only; enter an invite code")
+		}
+		valid, err := s.Store.CheckUnusedInvite(ctx, inviteCode)
+		if err != nil {
+			return db.User{}, db.Device{}, "", err
+		}
+		if !valid {
+			return db.User{}, db.Device{}, "", errors.New("invalid or already used invite code")
+		}
+		usingInvite = true
 	}
 
 	hash, err := HashPassword(password)
@@ -83,6 +105,10 @@ func (s *Service) Register(ctx context.Context, username, password, deviceName, 
 	user, err := s.Store.CreateUser(ctx, username, hash)
 	if err != nil {
 		return db.User{}, db.Device{}, "", fmt.Errorf("create user: %w", err)
+	}
+
+	if usingInvite {
+		_ = s.Store.MarkInviteUsed(ctx, inviteCode, user.ID)
 	}
 
 	dev, token, err := s.issueDeviceToken(ctx, user.ID, deviceName, platform)
