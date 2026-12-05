@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 (2026-12-05)
+
+#### Features
+
+- add bounded LRU server-side audio cache for DAI consistency (9022f8b)
+
 ## 0.10.0 (2026-12-05)
 
 #### Features
