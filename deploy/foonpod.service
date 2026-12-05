@@ -12,7 +12,7 @@ ExecStart=/usr/local/bin/foonpod
 Restart=on-failure
 RestartSec=5s
 
-Environment=FOONPOD_ADDR=127.0.0.1:8080
+Environment=FOONPOD_ADDR=127.0.0.1:8091
 Environment=FOONPOD_DB_PATH=/var/lib/foonpod/foonpod.db
 Environment=FOONPOD_POLL_INTERVAL=30m
 Environment=FOONPOD_ALLOW_REGISTRATION=false
