@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (2026-12-05)
+
+#### Features
+
+- add ad segment manager, categories, quotes, delete, and force re-detect (d596c45)
+
 ### 0.3.1 (2026-12-05)
 
 #### Bug Fixes
