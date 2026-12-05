@@ -1,6 +1,7 @@
 package dev.foonly.foonpod.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,6 +23,7 @@ import dev.foonly.foonpod.playback.NowPlayingState
 @Composable
 fun MiniPlayerBar(
     state: NowPlayingState,
+    onOpenSheet: () -> Unit,
     onTogglePlay: () -> Unit,
     onRewind15: () -> Unit,
     onForward30: () -> Unit,
@@ -47,6 +49,7 @@ fun MiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onOpenSheet() }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)

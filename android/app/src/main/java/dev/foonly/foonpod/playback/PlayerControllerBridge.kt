@@ -64,13 +64,13 @@ class PlayerControllerBridge(
         controller = null
     }
 
-    fun playEpisode(details: EpisodeWithDetails) {
+    fun playEpisode(details: EpisodeWithDetails, startAtSec: Double? = null) {
         val ctrl = controller ?: return
         val item = AutoBrowseTree.episodeItem(details)
         ctrl.setMediaItem(item)
         ctrl.prepare()
-        val resumeMs = (details.resumePositionSec * 1000.0).toLong()
-        if (resumeMs > 2000L) {
+        val resumeMs = ((startAtSec ?: details.resumePositionSec) * 1000.0).toLong()
+        if (resumeMs > 1000L) {
             ctrl.seekTo(resumeMs)
         }
         ctrl.play()

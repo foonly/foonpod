@@ -129,7 +129,10 @@ class FoonpodRepository(
                         startSec = it.startSec,
                         endSec = it.endSec,
                         kind = it.kind,
+                        category = it.category.ifBlank { "host_read" },
                         label = it.label,
+                        startQuote = it.startQuote,
+                        endQuote = it.endQuote,
                         source = it.source,
                         confidence = it.confidence
                     )
@@ -221,9 +224,20 @@ class FoonpodRepository(
         syncNow(full = false)
     }
 
-    suspend fun triggerAdDetect(episodeId: String) {
+    suspend fun triggerAdDetect(episodeId: String, force: Boolean = false) {
         val session = prefs.getSession() ?: return
-        api.triggerAdDetect(session.serverUrl, session.token, episodeId)
+        api.triggerAdDetect(session.serverUrl, session.token, episodeId, force)
+    }
+
+    suspend fun deleteSegment(segmentId: String) {
+        val session = prefs.getSession() ?: return
+        api.deleteSegment(session.serverUrl, session.token, segmentId)
+        dao.deleteSegment(segmentId)
+    }
+
+    suspend fun getTranscript(episodeId: String): EpisodeTranscriptDto? {
+        val session = prefs.getSession() ?: return null
+        return api.getTranscript(session.serverUrl, session.token, episodeId)
     }
 
     suspend fun searchPodcasts(query: String): List<SearchResultDto> {

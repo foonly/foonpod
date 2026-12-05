@@ -160,7 +160,10 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                         episodeId = epId,
                         positionMs = player.currentPosition,
                         segments = segments,
-                        autoSkipEnabled = true
+                        autoSkipEnabled = true,
+                        skipHostRead = prefs.skipHostRead,
+                        skipInsertedAd = prefs.skipInsertedAd,
+                        skipSelfSponsor = prefs.skipSelfSponsor
                     )
                     if (targetMs != null) {
                         player.seekTo(targetMs)

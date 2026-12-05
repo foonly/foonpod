@@ -43,6 +43,23 @@ class MainActivity : ComponentActivity() {
                 var currentTab by remember { mutableStateOf(0) }
                 var selectedPodcast by remember { mutableStateOf<PodcastEntity?>(null) }
                 var syncing by remember { mutableStateOf(false) }
+                var showPlayerSheet by remember { mutableStateOf(false) }
+
+                fun playOrToggle(ep: dev.foonly.foonpod.data.local.EpisodeWithDetails) {
+                    if (nowPlaying.episodeId == ep.episode.id) {
+                        playerBridge.togglePlayPause()
+                    } else {
+                        playerBridge.playEpisode(ep)
+                    }
+                }
+
+                fun seekOrPlayAt(ep: dev.foonly.foonpod.data.local.EpisodeWithDetails, sec: Double) {
+                    if (nowPlaying.episodeId == ep.episode.id) {
+                        playerBridge.seekTo((sec * 1000.0).toLong())
+                    } else {
+                        playerBridge.playEpisode(ep, startAtSec = sec)
+                    }
+                }
 
                 LaunchedEffect(session?.token) {
                     if (session != null) {
@@ -67,6 +84,7 @@ class MainActivity : ComponentActivity() {
                                 Column {
                                     MiniPlayerBar(
                                         state = nowPlaying,
+                                        onOpenSheet = { showPlayerSheet = true },
                                         onTogglePlay = { playerBridge.togglePlayPause() },
                                         onRewind15 = { playerBridge.rewind15() },
                                         onForward30 = { playerBridge.forward30() },
@@ -106,9 +124,11 @@ class MainActivity : ComponentActivity() {
                                 when {
                                     opened != null -> PodcastDetailScreen(
                                         podcast = opened,
+                                        nowPlaying = nowPlaying,
                                         repository = repository,
                                         onBack = { selectedPodcast = null },
-                                        onPlayEpisode = { playerBridge.playEpisode(it) }
+                                        onPlayOrToggle = { playOrToggle(it) },
+                                        onSeekOrPlayAt = { ep, sec -> seekOrPlayAt(ep, sec) }
                                     )
                                     currentTab == 0 -> LibraryScreen(
                                         podcasts = podcasts,
@@ -123,8 +143,10 @@ class MainActivity : ComponentActivity() {
                                         onOpenPodcast = { selectedPodcast = it }
                                     )
                                     currentTab == 1 -> QueueScreen(
+                                        nowPlaying = nowPlaying,
                                         repository = repository,
-                                        onPlayEpisode = { playerBridge.playEpisode(it) }
+                                        onPlayOrToggle = { playOrToggle(it) },
+                                        onSeekOrPlayAt = { ep, sec -> seekOrPlayAt(ep, sec) }
                                     )
                                     currentTab == 2 -> DiscoverScreen(repository = repository)
                                     else -> SettingsScreen(
@@ -135,6 +157,19 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                        }
+
+                        if (showPlayerSheet && nowPlaying.episodeId != null) {
+                            NowPlayingSheet(
+                                state = nowPlaying,
+                                repository = repository,
+                                onTogglePlay = { playerBridge.togglePlayPause() },
+                                onRewind15 = { playerBridge.rewind15() },
+                                onForward30 = { playerBridge.forward30() },
+                                onCycleSpeed = { playerBridge.cycleSpeed() },
+                                onSeekTo = { playerBridge.seekTo(it) },
+                                onDismiss = { showPlayerSheet = false }
+                            )
                         }
                     }
                 }

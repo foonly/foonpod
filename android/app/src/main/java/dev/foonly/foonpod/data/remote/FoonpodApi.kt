@@ -70,9 +70,26 @@ data class SegmentDto(
     @SerialName("start_sec") val startSec: Double,
     @SerialName("end_sec") val endSec: Double,
     val kind: String,
+    val category: String = "host_read",
     val label: String = "",
+    @SerialName("start_quote") val startQuote: String = "",
+    @SerialName("end_quote") val endQuote: String = "",
     val source: String = "manual",
     val confidence: Double = 1.0
+)
+
+@Serializable
+data class TranscriptUtteranceDto(
+    @SerialName("start_sec") val startSec: Double,
+    @SerialName("end_sec") val endSec: Double,
+    val text: String
+)
+
+@Serializable
+data class EpisodeTranscriptDto(
+    @SerialName("episode_id") val episodeId: String,
+    val source: String = "whisper",
+    val utterances: List<TranscriptUtteranceDto> = emptyList()
 )
 
 @Serializable
@@ -177,8 +194,21 @@ class FoonpodApi {
         executeRaw(serverUrl, "/api/v1/podcasts/$podcastId/refresh", "POST", token, "{}")
     }
 
-    suspend fun triggerAdDetect(serverUrl: String, token: String, episodeId: String) {
-        executeRaw(serverUrl, "/api/v1/episodes/$episodeId/detect-ads", "POST", token, "{}")
+    suspend fun triggerAdDetect(serverUrl: String, token: String, episodeId: String, force: Boolean = false) {
+        val q = if (force) "?force=true" else ""
+        executeRaw(serverUrl, "/api/v1/episodes/$episodeId/detect-ads$q", "POST", token, "{}")
+    }
+
+    suspend fun deleteSegment(serverUrl: String, token: String, segmentId: String) {
+        executeRaw(serverUrl, "/api/v1/segments/$segmentId", "DELETE", token, null)
+    }
+
+    suspend fun getTranscript(serverUrl: String, token: String, episodeId: String): EpisodeTranscriptDto? {
+        return try {
+            executeJson(serverUrl, "/api/v1/episodes/$episodeId/transcript", "GET", token, null)
+        } catch (_: IOException) {
+            null
+        }
     }
 
     private suspend inline fun <reified T> executeJson(

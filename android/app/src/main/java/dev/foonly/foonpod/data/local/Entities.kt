@@ -70,7 +70,10 @@ data class SegmentEntity(
     val startSec: Double,
     val endSec: Double,
     val kind: String,
+    val category: String = "host_read",
     val label: String,
+    val startQuote: String = "",
+    val endQuote: String = "",
     val source: String,
     val confidence: Double
 )
@@ -94,7 +97,8 @@ data class EpisodeWithDetails(
     val played: Boolean?,
     val localPath: String?,
     val downloadStatus: String?,
-    val downloadProgress: Int?
+    val downloadProgress: Int?,
+    val adSegmentCount: Int? = 0
 ) {
     val effectiveDurationSec: Double
         get() = (stateDurationSec?.takeIf { it > 0.0 } ?: episode.durationSec.toDouble())

@@ -21,14 +21,24 @@ class AdSegmentSkipper {
         episodeId: String,
         positionMs: Long,
         segments: List<SegmentEntity>,
-        autoSkipEnabled: Boolean
+        autoSkipEnabled: Boolean,
+        skipHostRead: Boolean = true,
+        skipInsertedAd: Boolean = true,
+        skipSelfSponsor: Boolean = true
     ): Long? {
         if (!autoSkipEnabled || segments.isEmpty()) return null
         resetForEpisode(episodeId)
 
         val posSec = positionMs / 1000.0
         val hit = segments.firstOrNull { seg ->
-            seg.kind == "ad" &&
+            if (seg.kind != "ad") return@firstOrNull false
+            val catAllowed = when (seg.category) {
+                "host_read" -> skipHostRead
+                "inserted_ad" -> skipInsertedAd
+                "self_sponsor" -> skipSelfSponsor
+                else -> true
+            }
+            catAllowed &&
                 posSec >= seg.startSec &&
                 posSec < seg.endSec - 0.5 &&
                 !skippedIds.contains(seg.id)

@@ -40,7 +40,8 @@ interface FoonpodDao {
                ps.played AS played,
                d.localPath AS localPath,
                d.status AS downloadStatus,
-               d.progress AS downloadProgress
+               d.progress AS downloadProgress,
+               (SELECT COUNT(1) FROM episode_segments s WHERE s.episodeId = e.id AND s.kind = 'ad') AS adSegmentCount
         FROM episodes e
         LEFT JOIN podcasts p ON p.id = e.podcastId
         LEFT JOIN playback_states ps ON ps.episodeId = e.id
@@ -107,7 +108,8 @@ interface FoonpodDao {
                ps.played AS played,
                d.localPath AS localPath,
                d.status AS downloadStatus,
-               d.progress AS downloadProgress
+               d.progress AS downloadProgress,
+               (SELECT COUNT(1) FROM episode_segments s WHERE s.episodeId = e.id AND s.kind = 'ad') AS adSegmentCount
         FROM queue_items q
         JOIN episodes e ON e.id = q.episodeId
         LEFT JOIN podcasts p ON p.id = e.podcastId
@@ -139,6 +141,30 @@ interface FoonpodDao {
         """
     )
     suspend fun getQueueEpisodes(): List<EpisodeWithDetails>
+
+    @Query(
+        """
+        SELECT e.*,
+               p.title AS podcastTitle,
+               p.author AS podcastAuthor,
+               p.imageUrl AS podcastImageUrl,
+               ps.positionSec AS positionSec,
+               ps.durationSec AS stateDurationSec,
+               ps.played AS played,
+               d.localPath AS localPath,
+               d.status AS downloadStatus,
+               d.progress AS downloadProgress,
+               (SELECT COUNT(1) FROM episode_segments s WHERE s.episodeId = e.id AND s.kind = 'ad') AS adSegmentCount
+        FROM playback_states ps
+        JOIN episodes e ON e.id = ps.episodeId
+        LEFT JOIN podcasts p ON p.id = e.podcastId
+        LEFT JOIN downloads d ON d.episodeId = e.id
+        WHERE ps.played = 0 AND ps.positionSec > 5.0
+        ORDER BY ps.updatedAt DESC
+        LIMIT 50
+        """
+    )
+    fun observeInProgressEpisodes(): Flow<List<EpisodeWithDetails>>
 
     @Query(
         """
@@ -252,6 +278,12 @@ interface FoonpodDao {
 
     @Query("SELECT * FROM episode_segments WHERE episodeId = :episodeId ORDER BY startSec ASC")
     suspend fun getSegmentsForEpisode(episodeId: String): List<SegmentEntity>
+
+    @Query("SELECT * FROM episode_segments WHERE episodeId = :episodeId ORDER BY startSec ASC")
+    fun observeSegmentsForEpisode(episodeId: String): Flow<List<SegmentEntity>>
+
+    @Query("DELETE FROM episode_segments WHERE id = :segmentId")
+    suspend fun deleteSegment(segmentId: String)
 
     // Downloads
     @Insert(onConflict = OnConflictStrategy.REPLACE)

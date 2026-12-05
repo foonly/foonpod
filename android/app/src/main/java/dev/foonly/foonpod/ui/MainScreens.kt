@@ -27,6 +27,7 @@ import dev.foonly.foonpod.BuildConfig
 import dev.foonly.foonpod.data.FoonpodRepository
 import dev.foonly.foonpod.data.local.*
 import dev.foonly.foonpod.data.remote.SearchResultDto
+import dev.foonly.foonpod.playback.NowPlayingState
 import kotlinx.coroutines.launch
 
 @Composable
@@ -106,9 +107,11 @@ fun LibraryScreen(
 @Composable
 fun PodcastDetailScreen(
     podcast: PodcastEntity,
+    nowPlaying: NowPlayingState,
     repository: FoonpodRepository,
     onBack: () -> Unit,
-    onPlayEpisode: (EpisodeWithDetails) -> Unit
+    onPlayOrToggle: (EpisodeWithDetails) -> Unit,
+    onSeekOrPlayAt: (EpisodeWithDetails, Double) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val episodes by repository.dao.observePodcastEpisodes(podcast.id).collectAsState(initial = emptyList())
@@ -171,66 +174,14 @@ fun PodcastDetailScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(filtered, key = { it.episode.id }) { ep ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPlayEpisode(ep) }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                ep.episode.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (ep.isPlayed) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val meta = buildString {
-                                if (ep.effectiveDurationSec > 0) append(formatDuration(ep.effectiveDurationSec))
-                                if (ep.resumePositionSec > 5 && !ep.isPlayed) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("Resume ${formatDuration(ep.resumePositionSec)}")
-                                }
-                                if (ep.isDownloaded) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("Local")
-                                } else if (ep.downloadStatus == "downloading") {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("Downloading ${ep.downloadProgress ?: 0}%")
-                                }
-                            }
-                            if (meta.isNotBlank()) {
-                                Text(
-                                    meta,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        IconButton(onClick = { scope.launch { runCatching { repository.triggerAdDetect(ep.episode.id) } } }) {
-                            Icon(Icons.Default.AutoFixHigh, contentDescription = "Detect Ads")
-                        }
-                        IconButton(onClick = { scope.launch { repository.addToQueue(ep.episode.id) } }) {
-                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to Queue")
-                        }
-                        if (ep.isDownloaded) {
-                            IconButton(onClick = { scope.launch { repository.deleteDownload(ep.episode.id) } }) {
-                                Icon(Icons.Default.DownloadDone, contentDescription = "Remove Download")
-                            }
-                        } else {
-                            IconButton(onClick = { repository.enqueueDownload(ep.episode.id) }) {
-                                Icon(Icons.Default.Download, contentDescription = "Download")
-                            }
-                        }
-                    }
-                }
+                EpisodeCard(
+                    ep = ep,
+                    nowPlaying = nowPlaying,
+                    repository = repository,
+                    showPodcastTitle = false,
+                    onPlayOrToggle = onPlayOrToggle,
+                    onSeekOrPlayAt = onSeekOrPlayAt
+                )
             }
         }
     }
@@ -238,51 +189,123 @@ fun PodcastDetailScreen(
 
 @Composable
 fun QueueScreen(
+    nowPlaying: NowPlayingState,
     repository: FoonpodRepository,
-    onPlayEpisode: (EpisodeWithDetails) -> Unit
+    onPlayOrToggle: (EpisodeWithDetails) -> Unit,
+    onSeekOrPlayAt: (EpisodeWithDetails, Double) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val queue by repository.dao.observeQueueEpisodes().collectAsState(initial = emptyList())
+    val inProgressAll by repository.dao.observeInProgressEpisodes().collectAsState(initial = emptyList())
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Up Next", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text(
-            "Synced queue (also available in Android Auto)",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(12.dp))
-        if (queue.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Queue is empty", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(queue, key = { it.episode.id }) { ep ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPlayEpisode(ep) }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ep.episode.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    ep.podcastTitle.orEmpty(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = { scope.launch { repository.removeFromQueue(ep.episode.id) } }) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove")
-                            }
-                        }
+    val queueIds = remember(queue) { queue.map { it.episode.id } }
+    val queueSet = remember(queueIds) { queueIds.toSet() }
+    val inProgress = remember(inProgressAll, queueSet, nowPlaying.episodeId) {
+        inProgressAll
+            .filterNot { queueSet.contains(it.episode.id) }
+            .sortedByDescending { it.episode.id == nowPlaying.episodeId }
+    }
+
+    fun moveQueue(idx: Int, delta: Int) {
+        val target = idx + delta
+        if (target !in queueIds.indices) return
+        val next = queueIds.toMutableList()
+        val item = next.removeAt(idx)
+        next.add(target, item)
+        scope.launch { repository.updateQueue(next) }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "hdr_queue") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Up Next", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Synced queue (also available in Android Auto)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (queue.isNotEmpty()) {
+                    TextButton(onClick = { scope.launch { repository.updateQueue(emptyList()) } }) {
+                        Text("Clear")
                     }
                 }
+            }
+        }
+
+        if (queue.isEmpty()) {
+            item(key = "empty_queue") {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Queue is empty", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        } else {
+            items(queue.size, key = { "q_${queue[it].episode.id}" }) { idx ->
+                val ep = queue[idx]
+                EpisodeCard(
+                    ep = ep,
+                    nowPlaying = nowPlaying,
+                    repository = repository,
+                    showPodcastTitle = true,
+                    queueControls = QueueRowControls(
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < queue.lastIndex,
+                        onMoveUp = { moveQueue(idx, -1) },
+                        onMoveDown = { moveQueue(idx, 1) },
+                        onRemove = { scope.launch { repository.removeFromQueue(ep.episode.id) } }
+                    ),
+                    onPlayOrToggle = onPlayOrToggle,
+                    onSeekOrPlayAt = onSeekOrPlayAt
+                )
+            }
+        }
+
+        item(key = "hdr_continue") {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Continue Listening (${inProgress.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                "Started episodes not yet finished",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (inProgress.isEmpty()) {
+            item(key = "empty_continue") {
+                Text(
+                    "No other episodes in progress.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            items(inProgress, key = { "ip_${it.episode.id}" }) { ep ->
+                EpisodeCard(
+                    ep = ep,
+                    nowPlaying = nowPlaying,
+                    repository = repository,
+                    showPodcastTitle = true,
+                    onPlayOrToggle = onPlayOrToggle,
+                    onSeekOrPlayAt = onSeekOrPlayAt
+                )
             }
         }
     }
@@ -442,6 +465,46 @@ fun SettingsScreen(
                 checked = prefs.autoSkipAds,
                 onCheckedChange = { scope.launch { repository.prefs.setAutoSkipAds(it) } }
             )
+        }
+
+        if (prefs.autoSkipAds) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Host-read ads", style = MaterialTheme.typography.bodySmall)
+                        Checkbox(
+                            checked = prefs.skipHostRead,
+                            onCheckedChange = { scope.launch { repository.prefs.setSkipHostRead(it) } }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Inserted ads & promos", style = MaterialTheme.typography.bodySmall)
+                        Checkbox(
+                            checked = prefs.skipInsertedAd,
+                            onCheckedChange = { scope.launch { repository.prefs.setSkipInsertedAd(it) } }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Self-sponsors", style = MaterialTheme.typography.bodySmall)
+                        Checkbox(
+                            checked = prefs.skipSelfSponsor,
+                            onCheckedChange = { scope.launch { repository.prefs.setSkipSelfSponsor(it) } }
+                        )
+                    }
+                }
+            }
         }
 
         Row(

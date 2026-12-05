@@ -52,4 +52,29 @@ class AdSegmentSkipperTest {
         val skipper = AdSegmentSkipper()
         assertNull(skipper.findSkipTargetMs("ep-1", 35_000L, listOf(adSegment), autoSkipEnabled = false))
     }
+
+    @Test
+    fun respectsPerCategoryToggles() {
+        val skipper = AdSegmentSkipper()
+        val selfPromo = adSegment.copy(id = "seg-promo", category = "self_sponsor")
+        assertNull(
+            skipper.findSkipTargetMs(
+                episodeId = "ep-1",
+                positionMs = 35_000L,
+                segments = listOf(selfPromo),
+                autoSkipEnabled = true,
+                skipSelfSponsor = false
+            )
+        )
+        assertEquals(
+            75_000L,
+            skipper.findSkipTargetMs(
+                episodeId = "ep-1",
+                positionMs = 35_000L,
+                segments = listOf(selfPromo),
+                autoSkipEnabled = true,
+                skipSelfSponsor = true
+            )
+        )
+    }
 }

@@ -21,6 +21,9 @@ data class UserSession(
 
 data class AppPrefs(
     val autoSkipAds: Boolean = true,
+    val skipHostRead: Boolean = true,
+    val skipInsertedAd: Boolean = true,
+    val skipSelfSponsor: Boolean = true,
     val autoDownloadQueueWifi: Boolean = true,
     val playbackSpeed: Float = 1.0f,
     val lastSyncedAt: String = ""
@@ -35,6 +38,9 @@ class PrefsStore(private val context: Context) {
         val SYNC_CURSOR = stringPreferencesKey("sync_cursor")
         val PENDING_QUEUE_UPDATED_AT = stringPreferencesKey("pending_queue_updated_at")
         val AUTO_SKIP_ADS = booleanPreferencesKey("auto_skip_ads")
+        val SKIP_HOST_READ = booleanPreferencesKey("skip_host_read")
+        val SKIP_INSERTED_AD = booleanPreferencesKey("skip_inserted_ad")
+        val SKIP_SELF_SPONSOR = booleanPreferencesKey("skip_self_sponsor")
         val AUTO_DOWNLOAD_QUEUE_WIFI = booleanPreferencesKey("auto_download_queue_wifi")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val LAST_SYNCED_AT = stringPreferencesKey("last_synced_at")
@@ -55,6 +61,9 @@ class PrefsStore(private val context: Context) {
     val prefsFlow: Flow<AppPrefs> = context.dataStore.data.map { p ->
         AppPrefs(
             autoSkipAds = p[Keys.AUTO_SKIP_ADS] ?: true,
+            skipHostRead = p[Keys.SKIP_HOST_READ] ?: true,
+            skipInsertedAd = p[Keys.SKIP_INSERTED_AD] ?: true,
+            skipSelfSponsor = p[Keys.SKIP_SELF_SPONSOR] ?: true,
             autoDownloadQueueWifi = p[Keys.AUTO_DOWNLOAD_QUEUE_WIFI] ?: true,
             playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: 1.0f,
             lastSyncedAt = p[Keys.LAST_SYNCED_AT].orEmpty()
@@ -105,6 +114,18 @@ class PrefsStore(private val context: Context) {
 
     suspend fun setAutoSkipAds(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_SKIP_ADS] = enabled }
+    }
+
+    suspend fun setSkipHostRead(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SKIP_HOST_READ] = enabled }
+    }
+
+    suspend fun setSkipInsertedAd(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SKIP_INSERTED_AD] = enabled }
+    }
+
+    suspend fun setSkipSelfSponsor(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SKIP_SELF_SPONSOR] = enabled }
     }
 
     suspend fun setAutoDownloadQueueWifi(enabled: Boolean) {
