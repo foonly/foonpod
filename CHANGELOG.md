@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.2.0
+
+#### Features
+
+- add foonver version tracking across server, web, and android (a562148)
+
+#### Misc
+
+- Add Milestone 3: cloud-API ad detection pipeline and UI triggers (06bc470)
+- Shift login screen above keyboard and open app from media notification (42344e1)
+- Enable password keyboard type and autofill hints on Android login (be9e815)
+- Add certbot-ready nginx config and server setup script (ff21fc5)
+- Use port 8091 for production deployment on aether.uplink.fi (ec568ae)
+- Initial commit: Foonpod server, Web PWA, Android/Auto app, and CI/deploy workflows (6f70128)
