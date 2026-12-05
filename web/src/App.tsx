@@ -19,7 +19,7 @@ import { PlayerProvider } from './player/PlayerContext';
 import {
   clearAllDownloadedAudio,
   downloadEpisodeAudio,
-  listDownloadedEpisodeIds,
+  listDownloadedAudioSizes,
   removeDownloadedAudio,
 } from './storage/audioCache';
 import {
@@ -96,7 +96,8 @@ export function App() {
   const [podcasts, setPodcasts] = useState<Podcast[]>([]);
   const [episodesById, setEpisodesById] = useState<Record<string, Episode>>({});
   const [queueIds, setQueueIds] = useState<string[]>([]);
-  const [downloadedIds, setDownloadedIds] = useState<Set<string>>(new Set());
+  const [downloadedSizes, setDownloadedSizes] = useState<Record<string, number>>({});
+  const downloadedIds = useMemo(() => new Set(Object.keys(downloadedSizes)), [downloadedSizes]);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [syncing, setSyncing] = useState(false);
   const [refreshingPodcast, setRefreshingPodcast] = useState(false);
@@ -128,9 +129,9 @@ export function App() {
     setSelectedPodcastId(null);
   }, []);
 
-  // Load locally downloaded audio index on mount
+  // Load locally downloaded audio index & sizes on mount
   useEffect(() => {
-    void listDownloadedEpisodeIds().then(setDownloadedIds);
+    void listDownloadedAudioSizes().then(setDownloadedSizes);
   }, []);
 
   const syncWithServer = useCallback(
@@ -232,9 +233,9 @@ export function App() {
 
   const handleRemoveDownload = useCallback(async (epId: string) => {
     await removeDownloadedAudio(epId);
-    setDownloadedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(epId);
+    setDownloadedSizes((prev) => {
+      const next = { ...prev };
+      delete next[epId];
       return next;
     });
   }, []);
@@ -299,10 +300,10 @@ export function App() {
     async (ep: Episode) => {
       setDownloadProgress((p) => ({ ...p, [ep.id]: 1 }));
       try {
-        await downloadEpisodeAudio(ep, client, (pct) => {
+        const size = await downloadEpisodeAudio(ep, client, (pct) => {
           setDownloadProgress((p) => ({ ...p, [ep.id]: pct }));
         });
-        setDownloadedIds((prev) => new Set(prev).add(ep.id));
+        setDownloadedSizes((prev) => ({ ...prev, [ep.id]: size }));
       } finally {
         setDownloadProgress((p) => {
           const next = { ...p };
@@ -625,6 +626,7 @@ export function App() {
                   downloadedEpisodes={Array.from(downloadedIds)
                     .map((id) => episodesById[id])
                     .filter(Boolean)}
+                  downloadedSizes={downloadedSizes}
                   podcastsById={podcastsById}
                   lastSyncedAt={lastSyncedAt}
                   onUpdatePrefs={handleUpdatePrefs}
@@ -641,7 +643,7 @@ export function App() {
                   }}
                   onClearDownloads={async () => {
                     await clearAllDownloadedAudio();
-                    setDownloadedIds(new Set());
+                    setDownloadedSizes({});
                   }}
                   onSignOut={handleSignOut}
                 />

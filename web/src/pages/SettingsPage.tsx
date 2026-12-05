@@ -16,6 +16,7 @@ export function SettingsPage({
   client,
   prefs,
   downloadedEpisodes,
+  downloadedSizes,
   podcastsById,
   lastSyncedAt,
   onUpdatePrefs,
@@ -29,6 +30,7 @@ export function SettingsPage({
   client: FoonpodClient;
   prefs: UserPrefs;
   downloadedEpisodes: Episode[];
+  downloadedSizes: Record<string, number>;
   podcastsById: Record<string, Podcast>;
   lastSyncedAt: string | null;
   onUpdatePrefs: (next: UserPrefs) => void;
@@ -37,7 +39,10 @@ export function SettingsPage({
   onClearDownloads: () => void;
   onSignOut: () => void;
 }) {
-  const totalBytes = downloadedEpisodes.reduce((sum, ep) => sum + (ep.audio_bytes || 0), 0);
+  const totalBytes = downloadedEpisodes.reduce(
+    (sum, ep) => sum + (downloadedSizes[ep.id] || ep.audio_bytes || 0),
+    0,
+  );
   const [invites, setInvites] = useState<Invite[]>([]);
   const [inviteNote, setInviteNote] = useState('');
   const [creatingInvite, setCreatingInvite] = useState(false);
@@ -205,6 +210,7 @@ export function SettingsPage({
           <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/60">
             {downloadedEpisodes.map((ep) => {
               const pod = podcastsById[ep.podcast_id];
+              const sizeBytes = downloadedSizes[ep.id] || ep.audio_bytes || 0;
               return (
                 <div
                   key={ep.id}
@@ -214,7 +220,7 @@ export function SettingsPage({
                     <div className="truncate font-medium text-zinc-200">{ep.title}</div>
                     <div className="flex items-center gap-2 text-[11px] text-zinc-500">
                       <span className="truncate">{pod?.title || 'Podcast'}</span>
-                      {ep.audio_bytes > 0 && <span>· {formatBytes(ep.audio_bytes)}</span>}
+                      {sizeBytes > 0 && <span>· {formatBytes(sizeBytes)}</span>}
                       {ep.playback_state?.played && (
                         <span className="text-indigo-400">· Played</span>
                       )}
