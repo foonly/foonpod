@@ -1,5 +1,11 @@
 # Changelog
 
+### 0.3.1 (2026-12-05)
+
+#### Bug Fixes
+
+- improve Gemini ad detection with overlapping 15-min chunks and quote grounding (2c6411a)
+
 ## 0.3.0 (2026-12-05)
 
 #### Features
