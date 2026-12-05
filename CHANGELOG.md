@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-12-05)
+
+#### Features
+
+- persist Whisper transcripts and add live CC subtitles and searchable transcript drawer (0270441)
+
+#### Bug Fixes
+
+- refine Whisper transcript formatting and LLM ad-detection prompt for hybrid STT+LLM (d7b29e2)
+
 ## 0.4.0 (2026-12-05)
 
 #### Features
