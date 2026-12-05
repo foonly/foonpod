@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 (2026-12-05)
+
+#### Features
+
+- expand Up Next with full episode controls, Continue Listening, and active highlight (de4da8b)
+
+#### Bug Fixes
+
+- decode HTML entities in RSS titles and descriptions (cc82108)
+
 ### 0.5.1 (2026-12-05)
 
 #### Bug Fixes
