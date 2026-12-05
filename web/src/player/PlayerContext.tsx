@@ -104,9 +104,20 @@ export function PlayerProvider({
       const audio = audioRef.current;
       if (!audio) return;
 
-      // Save previous episode position before switching
+      // Save previous episode position before switching; mark as played if within 3 minutes of end
       if (episodeRef.current && episodeRef.current.id !== episode.id) {
-        reportProgress(false, true);
+        const prevEp = episodeRef.current;
+        const prevDur =
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : prevEp.duration_sec;
+        const prevPos = audio.currentTime;
+        const nearEnd =
+          prevDur > 0 && prevPos >= prevDur * 0.5 && prevDur - prevPos <= 180;
+        reportProgress(nearEnd, true);
+        if (nearEnd) {
+          onEpisodeEnded(prevEp);
+        }
       }
 
       if (objectUrlRef.current) {

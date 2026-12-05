@@ -41,11 +41,57 @@ import type { AuthSession, Episode, PlaybackState, Podcast } from './types';
 
 type Tab = 'library' | 'queue' | 'discover' | 'settings';
 
+interface RouteState {
+  tab: Tab;
+  podcastId: string | null;
+}
+
+function parseHashRoute(hash: string): RouteState {
+  const clean = hash.replace(/^#\/?/, '').trim();
+  if (!clean || clean === 'library') return { tab: 'library', podcastId: null };
+  if (clean === 'queue') return { tab: 'queue', podcastId: null };
+  if (clean === 'discover') return { tab: 'discover', podcastId: null };
+  if (clean === 'settings') return { tab: 'settings', podcastId: null };
+  if (clean.startsWith('podcast/')) {
+    const id = decodeURIComponent(clean.slice('podcast/'.length));
+    if (id) return { tab: 'library', podcastId: id };
+  }
+  return { tab: 'library', podcastId: null };
+}
+
+function buildHashRoute(tab: Tab, podcastId: string | null): string {
+  if (podcastId) return `#/podcast/${encodeURIComponent(podcastId)}`;
+  return `#/${tab}`;
+}
+
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
   const [prefs, setPrefs] = useState<UserPrefs>(() => loadPrefs());
-  const [tab, setTab] = useState<Tab>('library');
-  const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(null);
+  const initialRoute = useMemo(() => parseHashRoute(window.location.hash), []);
+  const [tab, setTab] = useState<Tab>(initialRoute.tab);
+  const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(initialRoute.podcastId);
+
+  const navigate = useCallback((nextTab: Tab, nextPodcastId: string | null = null) => {
+    const targetHash = buildHashRoute(nextTab, nextPodcastId);
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+    setTab(nextTab);
+    setSelectedPodcastId(nextPodcastId);
+  }, []);
+
+  useEffect(() => {
+    if (!window.location.hash) {
+      window.history.replaceState(null, '', buildHashRoute(tab, selectedPodcastId));
+    }
+    const onHashChange = () => {
+      const parsed = parseHashRoute(window.location.hash);
+      setTab(parsed.tab);
+      setSelectedPodcastId(parsed.podcastId);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const [podcasts, setPodcasts] = useState<Podcast[]>([]);
   const [episodesById, setEpisodesById] = useState<Record<string, Episode>>({});
@@ -434,10 +480,7 @@ export function App() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedPodcastId(null);
-                      setTab(item.id);
-                    }}
+                    onClick={() => navigate(item.id, null)}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
                       active
                         ? 'bg-indigo-600/15 text-indigo-300'
@@ -479,10 +522,7 @@ export function App() {
                 <button
                   key={t}
                   type="button"
-                  onClick={() => {
-                    setSelectedPodcastId(null);
-                    setTab(t);
-                  }}
+                  onClick={() => navigate(t, null)}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize ${
                     tab === t && !selectedPodcast
                       ? 'bg-indigo-600 text-white'
@@ -503,7 +543,7 @@ export function App() {
                   downloadProgress={downloadProgress}
                   queueIds={queueIds}
                   refreshing={refreshingPodcast}
-                  onBack={() => setSelectedPodcastId(null)}
+                  onBack={() => navigate('library', null)}
                   onRefresh={async () => {
                     setRefreshingPodcast(true);
                     try {
@@ -520,7 +560,7 @@ export function App() {
                   }}
                   onUnsubscribe={async () => {
                     await client.unsubscribePodcast(selectedPodcast.id);
-                    setSelectedPodcastId(null);
+                    navigate('library', null);
                     await syncWithServer(true);
                   }}
                   onDownload={(ep) => void handleDownload(ep)}
@@ -536,8 +576,8 @@ export function App() {
                 <LibraryPage
                   podcasts={podcasts}
                   syncing={syncing}
-                  onSelectPodcast={(p) => setSelectedPodcastId(p.id)}
-                  onGoDiscover={() => setTab('discover')}
+                  onSelectPodcast={(p) => navigate('library', p.id)}
+                  onGoDiscover={() => navigate('discover', null)}
                   onSyncNow={() => void syncWithServer(false)}
                 />
               ) : tab === 'queue' ? (
@@ -550,7 +590,7 @@ export function App() {
                   detectStatusByEp={detectStatusByEp}
                   onUpdateQueue={handleUpdateQueue}
                   onAddToQueue={handleAddToQueue}
-                  onOpenPodcast={(p) => setSelectedPodcastId(p.id)}
+                  onOpenPodcast={(p) => navigate('library', p.id)}
                   onDownload={(ep) => void handleDownload(ep)}
                   onRemoveDownload={(id) => void handleRemoveDownload(id)}
                   onTogglePlayed={handleTogglePlayed}

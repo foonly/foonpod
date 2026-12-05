@@ -45,6 +45,9 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     private val adSkipper = AdSegmentSkipper()
     private var remoteStateObserverJob: Job? = null
     private var lastLocalUpdatedAt: String = ""
+    private var activeEpisodeId: String? = null
+    private var activePositionMs: Long = 0L
+    private var activeDurationMs: Long = 0L
 
     private val cmdRewind15 = SessionCommand(ACTION_REWIND_15, Bundle.EMPTY)
     private val cmdForward30 = SessionCommand(ACTION_FORWARD_30, Bundle.EMPTY)
@@ -84,7 +87,31 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val prevEpId = activeEpisodeId
+                val prevPos = activePositionMs
+                val prevDur = activeDurationMs
                 val epId = mediaItem?.mediaId?.let(AutoBrowseTree::extractEpisodeId)
+
+                // If switching away from an episode within 3 minutes of its end, mark it played
+                if (prevEpId != null && prevEpId != epId && prevDur > 0L) {
+                    val nearEnd = prevPos >= prevDur / 2L && (prevDur - prevPos) <= 180_000L
+                    serviceScope.launch {
+                        repository.savePlaybackProgress(
+                            episodeId = prevEpId,
+                            positionSec = (if (nearEnd) prevDur else prevPos) / 1000.0,
+                            durationSec = prevDur / 1000.0,
+                            played = nearEnd,
+                            triggerSync = true
+                        )
+                        if (nearEnd) {
+                            repository.removeFromQueue(prevEpId)
+                        }
+                    }
+                }
+
+                activeEpisodeId = epId
+                activePositionMs = 0L
+                activeDurationMs = 0L
                 adSkipper.resetForEpisode(epId)
                 observeRemotePositionForEpisode(epId)
             }
@@ -151,6 +178,12 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                 delay(500L)
                 if (!player.isPlaying) continue
                 val epId = currentEpisodeId() ?: continue
+                activeEpisodeId = epId
+                activePositionMs = player.currentPosition.coerceAtLeast(0L)
+                val dur = player.duration
+                if (dur > 0L && dur != C.TIME_UNSET) {
+                    activeDurationMs = dur
+                }
 
                 // Check ad-segment auto-skip
                 val prefs = repository.prefs.getPrefs()
