@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 (2026-12-05)
+
+#### Features
+
+- add single-use invite code system for friends and family (b879620)
+
 ## 0.9.0 (2026-12-05)
 
 #### Features
