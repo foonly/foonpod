@@ -50,6 +50,9 @@ export function SettingsPage({
               {lastSyncedAt ? new Date(lastSyncedAt).toLocaleTimeString() : 'Not yet'}
             </span>
           </div>
+          <div>
+            Version: <span className="font-mono text-zinc-300">v{__APP_VERSION__}</span>
+          </div>
         </div>
       </div>
 

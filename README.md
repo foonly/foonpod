@@ -1,5 +1,7 @@
 # Foonpod
 
+Version 0.1.0
+
 Self-hosted podcast metadata & sync server (**Go + SQLite**) with a **TypeScript / React PWA** desktop client and a native **Kotlin / Jetpack Compose / Media3 Android & Android Auto** app.
 
 ## Architecture

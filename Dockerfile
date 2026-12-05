@@ -10,11 +10,13 @@ RUN pnpm build
 # Stage 2: Build Go Server with embedded Web PWA
 FROM golang:1.27-alpine AS go-builder
 WORKDIR /src/server
+COPY version.json /src/version.json
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 COPY --from=web-builder /src/web/dist ./internal/webui/dist
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/foonpod ./cmd/foonpod
+RUN VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /src/version.json) && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/foonpod/foonpod/server/internal/version.Version=${VERSION}" -o /out/foonpod ./cmd/foonpod
 
 # Stage 3: Minimal runtime image
 FROM alpine:3.21

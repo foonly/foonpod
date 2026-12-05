@@ -6,6 +6,17 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val appVersionName: String = run {
+    val prop = providers.gradleProperty("foonpodVersion").orNull
+    if (!prop.isNullOrBlank()) return@run prop
+    val versionFile = rootProject.file("../version.json")
+    if (versionFile.exists()) {
+        Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(versionFile.readText())?.groupValues?.get(1) ?: "0.1.0"
+    } else {
+        "0.1.0"
+    }
+}
+
 android {
     namespace = "dev.foonly.foonpod"
     compileSdk = 35
@@ -15,7 +26,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -43,6 +54,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

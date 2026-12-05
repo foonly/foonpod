@@ -37,7 +37,8 @@ RUN mkdir -p /root/.android && \
 WORKDIR /src
 COPY . .
 
-RUN gradle testDebugUnitTest assembleDebug --no-daemon
+ARG FOONPOD_VERSION=0.1.0
+RUN gradle testDebugUnitTest assembleDebug -PfoonpodVersion="${FOONPOD_VERSION}" --no-daemon
 
 FROM scratch AS export
 COPY --from=builder /src/app/build/outputs/apk/debug/app-debug.apk /foonpod-debug.apk

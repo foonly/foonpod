@@ -1,4 +1,7 @@
-.PHONY: build build-web build-server build-android test dev-server dev-web clean
+VERSION := $(shell sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' version.json)
+LDFLAGS := -s -w -X github.com/foonpod/foonpod/server/internal/version.Version=$(VERSION)
+
+.PHONY: build build-web build-server build-android test dev-server dev-web release clean
 
 build-web:
 	cd web && pnpm build
@@ -7,11 +10,11 @@ build-web:
 
 build-server:
 	mkdir -p bin
-	cd server && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../bin/foonpod ./cmd/foonpod
+	cd server && CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o ../bin/foonpod ./cmd/foonpod
 
 build-android:
 	mkdir -p bin
-	docker build --target export --output type=local,dest=bin -f android/Dockerfile android
+	docker build --build-arg FOONPOD_VERSION=$(VERSION) --target export --output type=local,dest=bin -f android/Dockerfile android
 
 build: build-web build-server
 
@@ -19,8 +22,11 @@ test:
 	cd server && go test -v ./...
 	cd web && pnpm typecheck
 
+release:
+	foonver auto --push
+
 dev-server:
-	cd server && FOONPOD_ADDR=:8080 go run ./cmd/foonpod
+	cd server && FOONPOD_ADDR=:8080 go run -ldflags="$(LDFLAGS)" ./cmd/foonpod
 
 dev-web:
 	cd web && pnpm dev

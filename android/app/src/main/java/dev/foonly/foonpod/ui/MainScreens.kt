@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import dev.foonly.foonpod.BuildConfig
 import dev.foonly.foonpod.data.FoonpodRepository
 import dev.foonly.foonpod.data.local.*
 import dev.foonly.foonpod.data.remote.SearchResultDto
@@ -420,6 +421,7 @@ fun SettingsScreen(
                 Text("User: ${session.username}", style = MaterialTheme.typography.bodySmall)
                 Text("Server: ${session.serverUrl}", style = MaterialTheme.typography.bodySmall)
                 Text("Last synced: ${prefs.lastSyncedAt.ifBlank { "Never" }}", style = MaterialTheme.typography.bodySmall)
+                Text("Version: v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
             }
         }
 

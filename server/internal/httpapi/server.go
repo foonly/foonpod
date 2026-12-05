@@ -20,6 +20,7 @@ import (
 	"github.com/foonpod/foonpod/server/internal/auth"
 	"github.com/foonpod/foonpod/server/internal/db"
 	"github.com/foonpod/foonpod/server/internal/feed"
+	"github.com/foonpod/foonpod/server/internal/version"
 )
 
 type ctxKey string
@@ -142,6 +143,7 @@ func currentDevice(ctx context.Context) db.Device {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":      "ok",
+		"version":     version.Version,
 		"server_time": db.NowUTC(),
 	})
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/foonpod/foonpod/server/internal/db"
 	"github.com/foonpod/foonpod/server/internal/feed"
 	"github.com/foonpod/foonpod/server/internal/httpapi"
+	"github.com/foonpod/foonpod/server/internal/version"
 	"github.com/foonpod/foonpod/server/internal/webui"
 )
 
@@ -60,7 +61,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("foonpod server listening on %s (db=%s, poll=%s)", cfg.Addr, cfg.DBPath, cfg.PollInterval)
+		log.Printf("foonpod v%s listening on %s (db=%s, poll=%s)", version.Version, cfg.Addr, cfg.DBPath, cfg.PollInterval)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("http server error: %v", err)
 		}
