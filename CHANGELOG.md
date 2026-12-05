@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 (2026-12-05)
+
+#### Features
+
+- auto-mark episodes played within 3 min of end and add web hash routing (a26f963)
+
 ## 0.7.0 (2026-12-05)
 
 #### Features
