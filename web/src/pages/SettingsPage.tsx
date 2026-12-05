@@ -57,22 +57,51 @@ export function SettingsPage({
       </div>
 
       {/* Ad Skip Preference */}
-      <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-        <div className="flex items-start gap-3">
-          <Scissors className="mt-0.5 h-5 w-5 text-amber-400" />
-          <div>
-            <div className="text-sm font-medium text-white">Auto-skip ad segments</div>
-            <p className="text-xs text-zinc-400">
-              Automatically jump past marked or detected ad segments during playback (with Undo).
-            </p>
+      <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-start gap-3">
+            <Scissors className="mt-0.5 h-5 w-5 text-amber-400" />
+            <div>
+              <div className="text-sm font-medium text-white">Auto-skip ad segments</div>
+              <p className="text-xs text-zinc-400">
+                Automatically jump past marked or detected ad segments during playback (with Undo).
+              </p>
+            </div>
           </div>
+          <input
+            type="checkbox"
+            checked={prefs.autoSkipAds}
+            onChange={(e) => onUpdatePrefs({ ...prefs, autoSkipAds: e.target.checked })}
+            className="h-4 w-4 accent-indigo-600"
+          />
         </div>
-        <input
-          type="checkbox"
-          checked={prefs.autoSkipAds}
-          onChange={(e) => onUpdatePrefs({ ...prefs, autoSkipAds: e.target.checked })}
-          className="h-4 w-4 accent-indigo-600"
-        />
+
+        {prefs.autoSkipAds && (
+          <div className="flex flex-wrap gap-4 border-t border-zinc-800 pt-3 pl-8 text-xs text-zinc-300">
+            {(
+              [
+                { key: 'host_read', label: 'Host-read ads' },
+                { key: 'inserted_ad', label: 'Inserted ads' },
+                { key: 'self_sponsor', label: 'Self-sponsors / promos' },
+              ] as const
+            ).map(({ key, label }) => (
+              <label key={key} className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={prefs.skipCategories[key]}
+                  onChange={(e) =>
+                    onUpdatePrefs({
+                      ...prefs,
+                      skipCategories: { ...prefs.skipCategories, [key]: e.target.checked },
+                    })
+                  }
+                  className="h-3.5 w-3.5 accent-indigo-600"
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Local Storage */}

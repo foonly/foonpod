@@ -166,7 +166,7 @@ export class FoonpodClient {
 
   async createSegment(
     episodeId: string,
-    segment: { start_sec: number; end_sec: number; kind: string; label: string },
+    segment: { start_sec: number; end_sec: number; kind: string; category?: string; label: string },
   ): Promise<EpisodeSegment> {
     const res = await this.request<{ segment: EpisodeSegment }>(
       `/api/v1/episodes/${encodeURIComponent(episodeId)}/segments`,
@@ -176,6 +176,10 @@ export class FoonpodClient {
       },
     );
     return res.segment;
+  }
+
+  async deleteSegment(segmentId: string): Promise<void> {
+    await this.request(`/api/v1/segments/${encodeURIComponent(segmentId)}`, { method: 'DELETE' });
   }
 
   async triggerAdDetect(

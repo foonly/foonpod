@@ -273,11 +273,12 @@ export function App() {
   );
 
   const handleAddAdSegment = useCallback(
-    async (ep: Episode, startSec: number, endSec: number, label: string) => {
+    async (ep: Episode, startSec: number, endSec: number, category: string, label: string) => {
       const created = await client.createSegment(ep.id, {
         start_sec: startSec,
         end_sec: endSec,
         kind: 'ad',
+        category,
         label,
       });
       setEpisodesById((prev) => {
@@ -292,12 +293,33 @@ export function App() {
     [client],
   );
 
+  const handleDeleteSegment = useCallback(
+    async (epId: string, segmentId: string) => {
+      await client.deleteSegment(segmentId);
+      setEpisodesById((prev) => {
+        const cur = prev[epId];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [epId]: {
+            ...cur,
+            segments: (cur.segments ?? []).filter((s) => s.id !== segmentId),
+          },
+        };
+      });
+    },
+    [client],
+  );
+
   const handleDetectAds = useCallback(
-    async (ep: Episode) => {
-      setDetectStatusByEp((m) => ({ ...m, [ep.id]: 'Detecting ads...' }));
+    async (ep: Episode, force = false) => {
+      setDetectStatusByEp((m) => ({
+        ...m,
+        [ep.id]: force ? 'Re-detecting ads...' : 'Detecting ads...',
+      }));
       try {
-        const initial = await client.triggerAdDetect(ep.id, false);
-        if (initial.job?.status === 'completed') {
+        const initial = await client.triggerAdDetect(ep.id, force);
+        if (!force && initial.job?.status === 'completed') {
           setDetectStatusByEp((m) => ({
             ...m,
             [ep.id]: `Found ${initial.job.segments_found} ads`,
@@ -378,6 +400,7 @@ export function App() {
       client={client}
       episodesById={episodesById}
       autoSkipAds={prefs.autoSkipAds}
+      skipCategories={prefs.skipCategories}
       initialRate={prefs.playbackRate}
       onPlaybackRateChange={(rate) => handleUpdatePrefs({ ...prefs, playbackRate: rate })}
       onProgressSync={handleProgressSync}
@@ -503,7 +526,8 @@ export function App() {
                   onTogglePlayed={handleTogglePlayed}
                   onAddToQueue={handleAddToQueue}
                   onAddAdSegment={handleAddAdSegment}
-                  onDetectAds={(ep) => void handleDetectAds(ep)}
+                  onDeleteSegment={handleDeleteSegment}
+                  onDetectAds={(ep, force) => void handleDetectAds(ep, force)}
                   detectStatusByEp={detectStatusByEp}
                 />
               ) : tab === 'library' ? (

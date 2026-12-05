@@ -493,7 +493,7 @@ func (s *Store) ReplaceQueueLWW(ctx context.Context, userID string, episodeIDs [
 
 func (s *Store) ListSegments(ctx context.Context, episodeID string) ([]EpisodeSegment, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, episode_id, start_sec, end_sec, kind, label, source, confidence, created_at
+		SELECT id, episode_id, start_sec, end_sec, kind, category, label, start_quote, end_quote, source, confidence, created_at
 		FROM episode_segments
 		WHERE episode_id = ?
 		ORDER BY start_sec ASC
@@ -506,7 +506,7 @@ func (s *Store) ListSegments(ctx context.Context, episodeID string) ([]EpisodeSe
 	out := []EpisodeSegment{}
 	for rows.Next() {
 		var seg EpisodeSegment
-		if err := rows.Scan(&seg.ID, &seg.EpisodeID, &seg.StartSec, &seg.EndSec, &seg.Kind, &seg.Label, &seg.Source, &seg.Confidence, &seg.CreatedAt); err != nil {
+		if err := rows.Scan(&seg.ID, &seg.EpisodeID, &seg.StartSec, &seg.EndSec, &seg.Kind, &seg.Category, &seg.Label, &seg.StartQuote, &seg.EndQuote, &seg.Source, &seg.Confidence, &seg.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, seg)
@@ -524,14 +524,48 @@ func (s *Store) CreateSegment(ctx context.Context, seg EpisodeSegment) (EpisodeS
 	if seg.Source == "" {
 		seg.Source = "manual"
 	}
+	if seg.Category == "" {
+		seg.Category = "host_read"
+	}
 	if seg.Confidence == 0 {
 		seg.Confidence = 1.0
 	}
 	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO episode_segments (id, episode_id, start_sec, end_sec, kind, label, source, confidence, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, seg.ID, seg.EpisodeID, seg.StartSec, seg.EndSec, seg.Kind, seg.Label, seg.Source, seg.Confidence, seg.CreatedAt)
+		INSERT INTO episode_segments (id, episode_id, start_sec, end_sec, kind, category, label, start_quote, end_quote, source, confidence, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, seg.ID, seg.EpisodeID, seg.StartSec, seg.EndSec, seg.Kind, seg.Category, seg.Label, seg.StartQuote, seg.EndQuote, seg.Source, seg.Confidence, seg.CreatedAt)
 	return seg, err
+}
+
+func (s *Store) UpdateSegment(ctx context.Context, seg EpisodeSegment) (EpisodeSegment, error) {
+	if seg.Category == "" {
+		seg.Category = "host_read"
+	}
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE episode_segments
+		SET start_sec = ?, end_sec = ?, kind = ?, category = ?, label = ?
+		WHERE id = ?
+	`, seg.StartSec, seg.EndSec, seg.Kind, seg.Category, seg.Label, seg.ID)
+	if err != nil {
+		return seg, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return seg, ErrNotFound
+	}
+	return seg, nil
+}
+
+func (s *Store) DeleteSegment(ctx context.Context, segmentID string) error {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM episode_segments WHERE id = ?`, segmentID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) ReplaceAutoSegments(ctx context.Context, episodeID string, segments []EpisodeSegment) error {
@@ -551,10 +585,14 @@ func (s *Store) ReplaceAutoSegments(ctx context.Context, episodeID string, segme
 		if id == "" {
 			id = uuid.NewString()
 		}
+		cat := seg.Category
+		if cat == "" {
+			cat = "host_read"
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO episode_segments (id, episode_id, start_sec, end_sec, kind, label, source, confidence, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, 'auto', ?, ?)
-		`, id, episodeID, seg.StartSec, seg.EndSec, seg.Kind, seg.Label, seg.Confidence, now); err != nil {
+			INSERT INTO episode_segments (id, episode_id, start_sec, end_sec, kind, category, label, start_quote, end_quote, source, confidence, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, ?)
+		`, id, episodeID, seg.StartSec, seg.EndSec, seg.Kind, cat, seg.Label, seg.StartQuote, seg.EndQuote, seg.Confidence, now); err != nil {
 			return err
 		}
 	}
@@ -731,7 +769,7 @@ func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncD
 
 	// Segments added since cursor for subscribed podcasts
 	segRows, err := s.DB.QueryContext(ctx, `
-		SELECT seg.id, seg.episode_id, seg.start_sec, seg.end_sec, seg.kind, seg.label, seg.source, seg.confidence, seg.created_at
+		SELECT seg.id, seg.episode_id, seg.start_sec, seg.end_sec, seg.kind, seg.category, seg.label, seg.start_quote, seg.end_quote, seg.source, seg.confidence, seg.created_at
 		FROM episode_segments seg
 		JOIN episodes e ON e.id = seg.episode_id
 		JOIN subscriptions s ON s.podcast_id = e.podcast_id AND s.user_id = ? AND s.unsubscribed_at IS NULL
@@ -743,7 +781,7 @@ func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncD
 	}
 	for segRows.Next() {
 		var seg EpisodeSegment
-		if err := segRows.Scan(&seg.ID, &seg.EpisodeID, &seg.StartSec, &seg.EndSec, &seg.Kind, &seg.Label, &seg.Source, &seg.Confidence, &seg.CreatedAt); err != nil {
+		if err := segRows.Scan(&seg.ID, &seg.EpisodeID, &seg.StartSec, &seg.EndSec, &seg.Kind, &seg.Category, &seg.Label, &seg.StartQuote, &seg.EndQuote, &seg.Source, &seg.Confidence, &seg.CreatedAt); err != nil {
 			segRows.Close()
 			return res, err
 		}

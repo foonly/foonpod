@@ -6,13 +6,25 @@ const OUTBOX_PLAYBACK_KEY = 'foonpod:outbox_playback';
 const OUTBOX_QUEUE_KEY = 'foonpod:outbox_queue';
 const PREFS_KEY = 'foonpod:prefs';
 
+export interface SkipCategories {
+  host_read: boolean;
+  inserted_ad: boolean;
+  self_sponsor: boolean;
+}
+
 export interface UserPrefs {
   autoSkipAds: boolean;
+  skipCategories: SkipCategories;
   playbackRate: number;
 }
 
 const DEFAULT_PREFS: UserPrefs = {
   autoSkipAds: true,
+  skipCategories: {
+    host_read: true,
+    inserted_ad: true,
+    self_sponsor: true,
+  },
   playbackRate: 1.0,
 };
 
@@ -84,7 +96,16 @@ export function clearPendingQueue() {
 export function loadPrefs(): UserPrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
-    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<UserPrefs>) } : DEFAULT_PREFS;
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<UserPrefs>;
+    return {
+      ...DEFAULT_PREFS,
+      ...parsed,
+      skipCategories: {
+        ...DEFAULT_PREFS.skipCategories,
+        ...(parsed.skipCategories ?? {}),
+      },
+    };
   } catch {
     return DEFAULT_PREFS;
   }

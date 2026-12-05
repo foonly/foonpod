@@ -43,13 +43,18 @@ export interface PlaybackState {
   updated_by_device_id?: string;
 }
 
+export type AdCategory = 'host_read' | 'inserted_ad' | 'self_sponsor';
+
 export interface EpisodeSegment {
   id: string;
   episode_id: string;
   start_sec: number;
   end_sec: number;
   kind: 'ad' | 'intro' | 'outro' | 'chapter' | string;
+  category?: AdCategory | string;
   label: string;
+  start_quote?: string;
+  end_quote?: string;
   source: string;
   confidence: number;
   created_at: string;

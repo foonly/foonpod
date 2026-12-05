@@ -73,6 +73,8 @@ func (s *Server) Router() http.Handler {
 			r.Get("/episodes/{id}/stream", s.handleStreamEpisode)
 			r.Get("/episodes/{id}/segments", s.handleListSegments)
 			r.Post("/episodes/{id}/segments", s.handleCreateSegment)
+			r.Put("/segments/{id}", s.handleUpdateSegment)
+			r.Delete("/segments/{id}", s.handleDeleteSegment)
 			r.Post("/episodes/{id}/detect-ads", s.handleTriggerAdDetect)
 			r.Get("/episodes/{id}/detect-ads", s.handleGetAdDetectStatus)
 
@@ -553,6 +555,46 @@ func (s *Server) handleCreateSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"segment": saved})
+}
+
+func (s *Server) handleUpdateSegment(w http.ResponseWriter, r *http.Request) {
+	segID := chi.URLParam(r, "id")
+	var seg db.EpisodeSegment
+	if err := json.NewDecoder(r.Body).Decode(&seg); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	seg.ID = segID
+	if seg.EndSec <= seg.StartSec || seg.StartSec < 0 {
+		writeError(w, http.StatusBadRequest, "invalid segment time range")
+		return
+	}
+	if seg.Kind == "" {
+		seg.Kind = "ad"
+	}
+	updated, err := s.Store.UpdateSegment(r.Context(), seg)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "segment not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"segment": updated})
+}
+
+func (s *Server) handleDeleteSegment(w http.ResponseWriter, r *http.Request) {
+	segID := chi.URLParam(r, "id")
+	if err := s.Store.DeleteSegment(r.Context(), segID); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "segment not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleStreamEpisode(w http.ResponseWriter, r *http.Request) {

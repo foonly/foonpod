@@ -30,6 +30,7 @@ export function PodcastDetailPage({
   onTogglePlayed,
   onAddToQueue,
   onAddAdSegment,
+  onDeleteSegment,
   onDetectAds,
   detectStatusByEp,
 }: {
@@ -46,16 +47,35 @@ export function PodcastDetailPage({
   onRemoveDownload: (epId: string) => void;
   onTogglePlayed: (ep: Episode) => void;
   onAddToQueue: (epId: string) => void;
-  onAddAdSegment: (ep: Episode, startSec: number, endSec: number, label: string) => Promise<void>;
-  onDetectAds: (ep: Episode) => void;
+  onAddAdSegment: (
+    ep: Episode,
+    startSec: number,
+    endSec: number,
+    category: string,
+    label: string,
+  ) => Promise<void>;
+  onDeleteSegment: (epId: string, segmentId: string) => Promise<void>;
+  onDetectAds: (ep: Episode, force?: boolean) => void;
   detectStatusByEp: Record<string, string>;
 }) {
-  const { currentEpisode, isPlaying, playEpisode, togglePlay } = usePlayer();
+  const { currentEpisode, isPlaying, playEpisode, togglePlay, seek } = usePlayer();
   const [filter, setFilter] = useState<'all' | 'unplayed' | 'downloaded'>('all');
   const [segmentEpId, setSegmentEpId] = useState<string | null>(null);
   const [segStart, setSegStart] = useState('0');
   const [segEnd, setSegEnd] = useState('45');
+  const [segCategory, setSegCategory] = useState<'host_read' | 'inserted_ad' | 'self_sponsor'>('host_read');
   const [segLabel, setSegLabel] = useState('Sponsor ad');
+
+  const categoryMeta = (cat?: string) => {
+    switch (cat) {
+      case 'inserted_ad':
+        return { label: 'Inserted ad', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' };
+      case 'self_sponsor':
+        return { label: 'Self-sponsor', cls: 'bg-violet-500/15 text-violet-300 border-violet-500/30' };
+      default:
+        return { label: 'Host-read', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+    }
+  };
 
   const filtered = episodes.filter((ep) => {
     if (filter === 'unplayed') return !ep.playback_state?.played;
@@ -67,8 +87,7 @@ export function PodcastDetailPage({
     const start = Number(segStart);
     const end = Number(segEnd);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
-    await onAddAdSegment(ep, start, end, segLabel.trim() || 'Ad');
-    setSegmentEpId(null);
+    await onAddAdSegment(ep, start, end, segCategory, segLabel.trim() || 'Ad');
   }
 
   return (
@@ -185,9 +204,13 @@ export function PodcastDetailPage({
                       </span>
                     )}
                     {(ep.segments?.length ?? 0) > 0 && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                      <button
+                        type="button"
+                        onClick={() => setSegmentEpId(segmentEpId === ep.id ? null : ep.id)}
+                        className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-500/25"
+                      >
                         {ep.segments!.length} ad skip
-                      </span>
+                      </button>
                     )}
                     {detectStatusByEp[ep.id] && (
                       <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
@@ -220,46 +243,138 @@ export function PodcastDetailPage({
                   )}
 
                   {segmentEpId === ep.id && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 text-xs">
-                      <span className="text-zinc-400">Mark ad (sec):</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={segStart}
-                        onChange={(e) => setSegStart(e.target.value)}
-                        className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                        placeholder="Start"
-                      />
-                      <span className="text-zinc-500">to</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={segEnd}
-                        onChange={(e) => setSegEnd(e.target.value)}
-                        className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                        placeholder="End"
-                      />
-                      <input
-                        type="text"
-                        value={segLabel}
-                        onChange={(e) => setSegLabel(e.target.value)}
-                        className="w-32 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
-                        placeholder="Label"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveSegment(ep)}
-                        className="rounded bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-500"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSegmentEpId(null)}
-                        className="text-zinc-400 hover:text-zinc-200"
-                      >
-                        Cancel
-                      </button>
+                    <div className="mt-3 space-y-3 rounded-xl border border-zinc-700/80 bg-zinc-950/90 p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-zinc-200">
+                          Ad Segments ({ep.segments?.length ?? 0})
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onDetectAds(ep, true)}
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/25"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            Re-detect Ads (Force)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSegmentEpId(null)}
+                            className="text-zinc-400 hover:text-zinc-200"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+
+                      {(ep.segments?.length ?? 0) === 0 ? (
+                        <div className="text-zinc-500">
+                          No segments marked yet. Click Re-detect Ads or add one manually below.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {(ep.segments ?? []).map((seg) => {
+                            const meta = categoryMeta(seg.category);
+                            const durSec = Math.max(0, seg.end_sec - seg.start_sec);
+                            return (
+                              <div
+                                key={seg.id}
+                                className="flex items-start justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5"
+                              >
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (currentEpisode?.id === ep.id) {
+                                          seek(seg.start_sec);
+                                        } else {
+                                          void playEpisode(ep, podcast, seg.start_sec);
+                                        }
+                                      }}
+                                      title="Jump to start of segment"
+                                      className="font-mono text-indigo-300 hover:underline"
+                                    >
+                                      {formatTime(seg.start_sec)} – {formatTime(seg.end_sec)}
+                                    </button>
+                                    <span className="text-zinc-500">({formatTime(durSec)})</span>
+                                    <span
+                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${meta.cls}`}
+                                    >
+                                      {meta.label}
+                                    </span>
+                                    <span className="font-medium text-zinc-200">{seg.label}</span>
+                                    <span className="text-[10px] text-zinc-500">
+                                      {seg.source} · {Math.round(seg.confidence * 100)}%
+                                    </span>
+                                  </div>
+                                  {(seg.start_quote || seg.end_quote) && (
+                                    <div className="truncate text-[11px] italic text-zinc-400">
+                                      {seg.start_quote ? `"${seg.start_quote}"` : ''}
+                                      {seg.start_quote && seg.end_quote ? ' … ' : ''}
+                                      {seg.end_quote ? `"${seg.end_quote}"` : ''}
+                                    </div>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void onDeleteSegment(ep.id, seg.id)}
+                                  title="Delete segment"
+                                  className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-red-400"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-2.5">
+                        <span className="text-zinc-400">Add manual (sec):</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={segStart}
+                          onChange={(e) => setSegStart(e.target.value)}
+                          className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                          placeholder="Start"
+                        />
+                        <span className="text-zinc-500">to</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={segEnd}
+                          onChange={(e) => setSegEnd(e.target.value)}
+                          className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                          placeholder="End"
+                        />
+                        <select
+                          value={segCategory}
+                          onChange={(e) =>
+                            setSegCategory(e.target.value as 'host_read' | 'inserted_ad' | 'self_sponsor')
+                          }
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                        >
+                          <option value="host_read">Host-read</option>
+                          <option value="inserted_ad">Inserted ad</option>
+                          <option value="self_sponsor">Self-sponsor</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={segLabel}
+                          onChange={(e) => setSegLabel(e.target.value)}
+                          className="w-36 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
+                          placeholder="Label"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveSegment(ep)}
+                          className="rounded bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-500"
+                        >
+                          Add
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

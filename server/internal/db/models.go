@@ -67,7 +67,10 @@ type EpisodeSegment struct {
 	StartSec   float64 `json:"start_sec"`
 	EndSec     float64 `json:"end_sec"`
 	Kind       string  `json:"kind"`
+	Category   string  `json:"category"` // 'host_read' | 'inserted_ad' | 'self_sponsor' | 'intro' | 'outro' | 'chapter'
 	Label      string  `json:"label"`
+	StartQuote string  `json:"start_quote,omitempty"`
+	EndQuote   string  `json:"end_quote,omitempty"`
 	Source     string  `json:"source"`
 	Confidence float64 `json:"confidence"`
 	CreatedAt  string  `json:"created_at"`

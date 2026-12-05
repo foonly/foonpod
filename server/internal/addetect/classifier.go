@@ -36,17 +36,22 @@ Return strict JSON with this exact schema:
     {
       "start_sec": 42.0,
       "end_sec": 108.5,
+      "category": "host_read",
       "label": "Squarespace sponsor read",
       "confidence": 0.95
     }
   ]
 }
+Allowed values for "category": "host_read" (host reading a paid sponsor), "inserted_ad" (dynamically inserted third-party commercial), or "self_sponsor" (podcast's own membership/network promo).
 If there are no ads, return {"ads": []}.`
 
 type detectedAd struct {
 	StartSec   float64 `json:"start_sec"`
 	EndSec     float64 `json:"end_sec"`
+	Category   string  `json:"category"`
 	Label      string  `json:"label"`
+	StartQuote string  `json:"start_quote"`
+	EndQuote   string  `json:"end_quote"`
 	Confidence float64 `json:"confidence"`
 }
 
@@ -200,12 +205,18 @@ func ValidateAndMergeAds(raw []detectedAd) []db.EpisodeSegment {
 		if cur.StartSec <= last.EndSec+mergeGapSec {
 			if cur.EndSec > last.EndSec {
 				last.EndSec = cur.EndSec
+				if cur.EndQuote != "" {
+					last.EndQuote = cur.EndQuote
+				}
 			}
 			if cur.Confidence > last.Confidence {
 				last.Confidence = cur.Confidence
 			}
 			if last.Label == "" && cur.Label != "" {
 				last.Label = cur.Label
+			}
+			if last.Category == "" && cur.Category != "" {
+				last.Category = cur.Category
 			}
 		} else {
 			merged = append(merged, cur)
@@ -222,10 +233,26 @@ func ValidateAndMergeAds(raw []detectedAd) []db.EpisodeSegment {
 			StartSec:   m.StartSec,
 			EndSec:     m.EndSec,
 			Kind:       "ad",
+			Category:   normalizeCategory(m.Category),
 			Label:      label,
+			StartQuote: strings.TrimSpace(m.StartQuote),
+			EndQuote:   strings.TrimSpace(m.EndQuote),
 			Source:     "auto",
 			Confidence: m.Confidence,
 		})
 	}
 	return out
+}
+
+func normalizeCategory(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "host_read", "host-read", "sponsor":
+		return "host_read"
+	case "inserted_ad", "inserted-ad", "dynamic_ad", "commercial":
+		return "inserted_ad"
+	case "self_sponsor", "self-sponsor", "self_promo", "promo":
+		return "self_sponsor"
+	default:
+		return "host_read"
+	}
 }

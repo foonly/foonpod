@@ -47,6 +47,7 @@ Return strict JSON:
     {
       "start_time": "04:12",
       "end_time": "05:48",
+      "category": "host_read",
       "label": "Bitwarden sponsor read",
       "start_quote": "This episode is brought to you by Bitwarden",
       "end_quote": "go to bitwarden.com/twit to get started",
@@ -54,6 +55,10 @@ Return strict JSON:
     }
   ]
 }
+Classify each ad's "category" as one of:
+- "host_read": the podcast host(s) reading a paid sponsor ad
+- "inserted_ad": a dynamically inserted third-party commercial (different voice/audio/language/jingle)
+- "self_sponsor": the podcast's own membership, Patreon, Club, or sister-show promo
 If there are no ads in this clip, return {"ads": []}.`
 
 type geminiFileMeta struct {
@@ -68,6 +73,7 @@ type geminiDetectedAd struct {
 	EndTime    string  `json:"end_time"`
 	StartSec   float64 `json:"start_sec"`
 	EndSec     float64 `json:"end_sec"`
+	Category   string  `json:"category"`
 	Label      string  `json:"label"`
 	StartQuote string  `json:"start_quote"`
 	EndQuote   string  `json:"end_quote"`
@@ -130,7 +136,10 @@ func (s *Service) AnalyzeAudioWithGemini(ctx context.Context, ep db.Episode) ([]
 			allAds = append(allAds, detectedAd{
 				StartSec:   absStart,
 				EndSec:     absEnd,
+				Category:   a.Category,
 				Label:      a.Label,
+				StartQuote: a.StartQuote,
+				EndQuote:   a.EndQuote,
 				Confidence: a.Confidence,
 			})
 		}

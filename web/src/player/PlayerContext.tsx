@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import type { Episode, EpisodeSegment, PlaybackState, Podcast } from '../types';
 import type { FoonpodClient } from '../api/client';
 import { getCachedAudioObjectUrl } from '../storage/audioCache';
-import { queuePendingPlayback } from '../storage/offlineStore';
+import { queuePendingPlayback, type SkipCategories } from '../storage/offlineStore';
 
 interface SkippedBanner {
   label: string;
@@ -36,6 +36,7 @@ export function PlayerProvider({
   client,
   episodesById,
   autoSkipAds,
+  skipCategories,
   initialRate,
   onPlaybackRateChange,
   onProgressSync,
@@ -45,6 +46,7 @@ export function PlayerProvider({
   client: FoonpodClient;
   episodesById: Record<string, Episode>;
   autoSkipAds: boolean;
+  skipCategories: SkipCategories;
   initialRate: number;
   onPlaybackRateChange: (rate: number) => void;
   onProgressSync: (state: PlaybackState, immediate?: boolean) => void;
@@ -72,6 +74,9 @@ export function PlayerProvider({
 
   const autoSkipRef = useRef(autoSkipAds);
   autoSkipRef.current = autoSkipAds;
+
+  const skipCategoriesRef = useRef(skipCategories);
+  skipCategoriesRef.current = skipCategories;
 
   const reportProgress = useCallback(
     (played = false, immediate = false) => {
@@ -270,16 +275,28 @@ export function PlayerProvider({
         setDuration(audio.duration);
       }
 
-      // Check ad segments for auto-skip
+      // Check ad segments for auto-skip (respecting per-category toggles)
       const ep = episodeRef.current;
       if (autoSkipRef.current && ep?.segments && ep.segments.length > 0) {
-        const hit: EpisodeSegment | undefined = ep.segments.find(
-          (seg) =>
-            seg.kind === 'ad' &&
+        const cats = skipCategoriesRef.current;
+        const hit: EpisodeSegment | undefined = ep.segments.find((seg) => {
+          if (seg.kind !== 'ad') return false;
+          const cat = seg.category || 'host_read';
+          const catAllowed =
+            cat === 'host_read'
+              ? cats.host_read
+              : cat === 'inserted_ad'
+                ? cats.inserted_ad
+                : cat === 'self_sponsor'
+                  ? cats.self_sponsor
+                  : true;
+          return (
+            catAllowed &&
             t >= seg.start_sec &&
             t < seg.end_sec - 0.5 &&
-            !skippedIdsRef.current.has(seg.id),
-        );
+            !skippedIdsRef.current.has(seg.id)
+          );
+        });
         if (hit) {
           skippedIdsRef.current.add(hit.id);
           audio.currentTime = hit.end_sec;
