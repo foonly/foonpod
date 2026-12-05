@@ -178,7 +178,7 @@ class FoonpodApi {
     }
 
     suspend fun triggerAdDetect(serverUrl: String, token: String, episodeId: String) {
-        executeRaw(serverUrl, "/api/v1/episodes/$episodeId/detect-ads?force=true", "POST", token, "{}")
+        executeRaw(serverUrl, "/api/v1/episodes/$episodeId/detect-ads", "POST", token, "{}")
     }
 
     private suspend inline fun <reified T> executeJson(

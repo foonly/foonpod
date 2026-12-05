@@ -296,7 +296,22 @@ export function App() {
     async (ep: Episode) => {
       setDetectStatusByEp((m) => ({ ...m, [ep.id]: 'Detecting ads...' }));
       try {
-        await client.triggerAdDetect(ep.id, true);
+        const initial = await client.triggerAdDetect(ep.id, false);
+        if (initial.job?.status === 'completed') {
+          setDetectStatusByEp((m) => ({
+            ...m,
+            [ep.id]: `Found ${initial.job.segments_found} ads`,
+          }));
+          if (selectedPodcastId) {
+            const eps = await client.listEpisodes(selectedPodcastId);
+            setEpisodesById((prev) => {
+              const next = { ...prev };
+              for (const item of eps) next[item.id] = item;
+              return next;
+            });
+          }
+          return;
+        }
         // Poll job status until completed or failed
         for (let i = 0; i < 60; i++) {
           await new Promise((r) => setTimeout(r, 3000));
