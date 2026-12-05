@@ -17,9 +17,20 @@ export function formatDate(iso: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-export function stripHtml(html: string): string {
-  if (!html) return '';
-  return html
+export function stripHtml(raw: string): string {
+  if (!raw) return '';
+  let text = raw;
+  if (typeof DOMParser !== 'undefined') {
+    const parser = new DOMParser();
+    // Run twice to handle double-encoded RSS entities like &amp;#8220;
+    for (let i = 0; i < 2; i++) {
+      const doc = parser.parseFromString(text, 'text/html');
+      const next = doc.body.textContent ?? '';
+      if (next === text) break;
+      text = next;
+    }
+  }
+  return text
     .replace(/<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

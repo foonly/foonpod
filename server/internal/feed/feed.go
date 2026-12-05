@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -97,9 +98,9 @@ func ParseFeed(feedURL string, r io.Reader) (db.Podcast, []db.Episode, error) {
 
 	podcast := db.Podcast{
 		FeedURL:     feedURL,
-		Title:       strings.TrimSpace(parsed.Title),
-		Author:      strings.TrimSpace(author),
-		Description: strings.TrimSpace(parsed.Description),
+		Title:       cleanRSSString(parsed.Title),
+		Author:      cleanRSSString(author),
+		Description: cleanRSSString(parsed.Description),
 		ImageURL:    strings.TrimSpace(imageURL),
 	}
 	if podcast.Title == "" {
@@ -162,8 +163,8 @@ func ParseFeed(feedURL string, r io.Reader) (db.Podcast, []db.Episode, error) {
 
 		episodes = append(episodes, db.Episode{
 			GUID:           guid,
-			Title:          strings.TrimSpace(item.Title),
-			Description:    strings.TrimSpace(desc),
+			Title:          cleanRSSString(item.Title),
+			Description:    cleanRSSString(desc),
 			AudioURL:       audioURL,
 			AudioMIME:      audioMIME,
 			AudioBytes:     audioBytes,
@@ -176,6 +177,12 @@ func ParseFeed(feedURL string, r io.Reader) (db.Podcast, []db.Episode, error) {
 	}
 
 	return podcast, episodes, nil
+}
+
+func cleanRSSString(s string) string {
+	// Unescape twice to handle double-encoded entities like &amp;#8220;
+	s = html.UnescapeString(html.UnescapeString(s))
+	return strings.TrimSpace(s)
 }
 
 func extractTranscript(item *gofeed.Item) (string, string) {
