@@ -14,6 +14,9 @@ import (
 
 type Service struct {
 	Store          *db.Store
+	GeminiAPIURL   string
+	GeminiAPIKey   string
+	GeminiModel    string
 	STTAPIURL      string
 	STTAPIKey      string
 	STTModel       string
@@ -31,6 +34,9 @@ type Service struct {
 func NewService(store *db.Store, cfg config.Config) *Service {
 	return &Service{
 		Store:          store,
+		GeminiAPIURL:   cfg.GeminiAPIURL,
+		GeminiAPIKey:   cfg.GeminiAPIKey,
+		GeminiModel:    cfg.GeminiModel,
 		STTAPIURL:      cfg.STTAPIURL,
 		STTAPIKey:      cfg.STTAPIKey,
 		STTModel:       cfg.STTModel,
@@ -46,12 +52,12 @@ func NewService(store *db.Store, cfg config.Config) *Service {
 }
 
 func (s *Service) IsConfigured() bool {
-	return s.LLMAPIKey != ""
+	return s.GeminiAPIKey != "" || s.LLMAPIKey != ""
 }
 
 func (s *Service) Enqueue(ctx context.Context, episodeID string, force bool) (db.AdDetectionJob, error) {
 	if !s.IsConfigured() {
-		return db.AdDetectionJob{}, errors.New("ad detection API keys are not configured (set FOONPOD_STT_API_KEY / FOONPOD_LLM_API_KEY)")
+		return db.AdDetectionJob{}, errors.New("ad detection API keys are not configured (set FOONPOD_GEMINI_API_KEY or FOONPOD_STT_API_KEY)")
 	}
 	job, err := s.Store.EnqueueAdJob(ctx, episodeID, force)
 	if err != nil {
@@ -66,10 +72,14 @@ func (s *Service) Enqueue(ctx context.Context, episodeID string, force bool) (db
 
 func (s *Service) StartWorker(ctx context.Context) {
 	if !s.IsConfigured() {
-		log.Println("addetect: disabled (FOONPOD_STT_API_KEY / FOONPOD_LLM_API_KEY not set)")
+		log.Println("addetect: disabled (FOONPOD_GEMINI_API_KEY / FOONPOD_STT_API_KEY not set)")
 		return
 	}
-	log.Printf("addetect: worker started (stt=%s, llm=%s, auto_queue=%v)", s.STTModel, s.LLMModel, s.AutoQueue)
+	if s.GeminiAPIKey != "" {
+		log.Printf("addetect: worker started (provider=gemini, model=%s, auto_queue=%v)", s.GeminiModel, s.AutoQueue)
+	} else {
+		log.Printf("addetect: worker started (stt=%s, llm=%s, auto_queue=%v)", s.STTModel, s.LLMModel, s.AutoQueue)
+	}
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -121,6 +131,11 @@ func (s *Service) AnalyzeEpisode(ctx context.Context, episodeID string) ([]db.Ep
 	ep, err := s.Store.GetEpisode(ctx, episodeID)
 	if err != nil {
 		return nil, err
+	}
+
+	// Native Gemini direct audio analysis (single-step, hears jingles & voice transitions)
+	if s.GeminiAPIKey != "" {
+		return s.AnalyzeAudioWithGemini(ctx, ep)
 	}
 
 	var utterances []Utterance

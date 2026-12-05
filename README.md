@@ -76,7 +76,9 @@ Every push to `main` builds the embedded Linux `amd64` binary and deploys it to 
 | `FOONPOD_ADMIN_PASSWORD` | *(empty)* | Optional bootstrap password on empty DB |
 | `FOONPOD_STATIC_DIR` | *(empty)* | Optional override directory for web assets |
 | `FOONPOD_CORS_ORIGINS` | `*` | `Access-Control-Allow-Origin` header value |
-| `FOONPOD_STT_API_KEY` | *(empty)* | API key for Whisper-compatible STT (enables ad detection; defaults to Groq) |
+| `FOONPOD_GEMINI_API_KEY` | *(empty)* | Gemini API key for single-step native audio ad detection (preferred when set) |
+| `FOONPOD_GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model for audio ad detection |
+| `FOONPOD_STT_API_KEY` | *(empty)* | API key for Whisper-compatible STT (fallback if Gemini key not set; defaults to Groq) |
 | `FOONPOD_STT_API_URL` | `https://api.groq.com/openai/v1/audio/transcriptions` | Whisper STT endpoint |
 | `FOONPOD_STT_MODEL` | `whisper-large-v3-turbo` | Whisper STT model |
 | `FOONPOD_LLM_API_KEY` | *(falls back to STT key)* | API key for OpenAI-compatible chat completions LLM |

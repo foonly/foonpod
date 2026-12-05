@@ -16,7 +16,10 @@ type Config struct {
 	AdminUser         string
 	AdminPassword     string
 
-	// Ad detection (Cloud STT + LLM via OpenAI-compatible APIs)
+	// Ad detection (Gemini native audio OR OpenAI-compatible Cloud STT + LLM)
+	GeminiAPIURL      string
+	GeminiAPIKey      string
+	GeminiModel       string
 	STTAPIURL         string
 	STTAPIKey         string
 	STTModel          string
@@ -37,12 +40,15 @@ func Load() Config {
 		CORSOrigins:       envOr("FOONPOD_CORS_ORIGINS", "*"),
 		AdminUser:         os.Getenv("FOONPOD_ADMIN_USER"),
 		AdminPassword:     os.Getenv("FOONPOD_ADMIN_PASSWORD"),
+		GeminiAPIURL:      envOr("FOONPOD_GEMINI_API_URL", "https://generativelanguage.googleapis.com"),
+		GeminiAPIKey:      os.Getenv("FOONPOD_GEMINI_API_KEY"),
+		GeminiModel:       envOr("FOONPOD_GEMINI_MODEL", "gemini-2.5-flash"),
 		STTAPIURL:         envOr("FOONPOD_STT_API_URL", "https://api.groq.com/openai/v1/audio/transcriptions"),
 		STTAPIKey:         os.Getenv("FOONPOD_STT_API_KEY"),
 		STTModel:          envOr("FOONPOD_STT_MODEL", "whisper-large-v3-turbo"),
 		LLMAPIURL:         envOr("FOONPOD_LLM_API_URL", "https://api.groq.com/openai/v1/chat/completions"),
 		LLMAPIKey:         envOr("FOONPOD_LLM_API_KEY", os.Getenv("FOONPOD_STT_API_KEY")),
-		LLMModel:          envOr("FOONPOD_LLM_MODEL", "llama-3.3-70b-versatile"),
+		LLMModel:          envOr("FOONPOD_LLM_MODEL", "openai/gpt-oss-120b"),
 		AdDetectAutoQueue: envBool("FOONPOD_AD_DETECT_AUTO_QUEUE", true),
 		AdDetectAutoNew:   envBool("FOONPOD_AD_DETECT_AUTO_NEW", false),
 	}
