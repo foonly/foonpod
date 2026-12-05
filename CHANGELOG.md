@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 (2026-12-05)
+
+#### Features
+
+- add native Gemini audio ad detection via Files API (5a1c015)
+
+#### Bug Fixes
+
+- reuse cached ad-detection results on manual trigger (23d6d10)
+
+#### Continuous Integration
+
+- deploy and release together on version tags to avoid duplicate builds (172f7e5)
+
 ## 0.2.0
 
 #### Features
