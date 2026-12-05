@@ -1,5 +1,11 @@
 # Changelog
 
+### 0.5.1 (2026-12-05)
+
+#### Bug Fixes
+
+- prefer Whisper over pre-DAI RSS transcripts and proxy client audio through server stream (481981b)
+
 ## 0.5.0 (2026-12-05)
 
 #### Features
