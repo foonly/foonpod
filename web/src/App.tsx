@@ -324,8 +324,9 @@ export function App() {
             ...m,
             [ep.id]: `Found ${initial.job.segments_found} ads`,
           }));
-          if (selectedPodcastId) {
-            const eps = await client.listEpisodes(selectedPodcastId);
+          const targetPodId = selectedPodcastId || ep.podcast_id;
+          if (targetPodId) {
+            const eps = await client.listEpisodes(targetPodId);
             setEpisodesById((prev) => {
               const next = { ...prev };
               for (const item of eps) next[item.id] = item;
@@ -344,8 +345,9 @@ export function App() {
               ...m,
               [ep.id]: `Found ${res.job?.segments_found ?? 0} ads`,
             }));
-            if (selectedPodcastId) {
-              const eps = await client.listEpisodes(selectedPodcastId);
+            const targetPodId = selectedPodcastId || ep.podcast_id;
+            if (targetPodId) {
+              const eps = await client.listEpisodes(targetPodId);
               setEpisodesById((prev) => {
                 const next = { ...prev };
                 for (const item of eps) next[item.id] = item;
@@ -543,7 +545,18 @@ export function App() {
                   queueIds={queueIds}
                   episodesById={episodesById}
                   podcastsById={podcastsById}
+                  downloadedIds={downloadedIds}
+                  downloadProgress={downloadProgress}
+                  detectStatusByEp={detectStatusByEp}
                   onUpdateQueue={handleUpdateQueue}
+                  onAddToQueue={handleAddToQueue}
+                  onOpenPodcast={(p) => setSelectedPodcastId(p.id)}
+                  onDownload={(ep) => void handleDownload(ep)}
+                  onRemoveDownload={(id) => void handleRemoveDownload(id)}
+                  onTogglePlayed={handleTogglePlayed}
+                  onAddAdSegment={handleAddAdSegment}
+                  onDeleteSegment={handleDeleteSegment}
+                  onDetectAds={(ep, force) => void handleDetectAds(ep, force)}
                 />
               ) : tab === 'discover' ? (
                 <DiscoverPage
