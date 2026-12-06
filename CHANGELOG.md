@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0 (2026-12-07)
+
+#### Features
+
+- add Transcript & Ad Manager with duration sanity check and remove Gemini audio path (4dbe66d)
+
+#### Documentation
+
+- add Android Auto sideloading instructions to README (7f30311)
+
 ## 0.14.0 (2026-12-06)
 
 #### Features
