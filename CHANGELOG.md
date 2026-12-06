@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0 (2026-12-06)
+
+#### Features
+
+- remove episode from queue when marked as played (716f297)
+
+#### Bug Fixes
+
+- prevent web audio element reset when downloads or callbacks change (e67dc6d)
+
 ### 0.12.1 (2026-12-06)
 
 #### Bug Fixes
