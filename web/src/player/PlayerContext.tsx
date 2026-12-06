@@ -78,26 +78,29 @@ export function PlayerProvider({
   const skipCategoriesRef = useRef(skipCategories);
   skipCategoriesRef.current = skipCategories;
 
-  const reportProgress = useCallback(
-    (played = false, immediate = false) => {
-      const ep = episodeRef.current;
-      const audio = audioRef.current;
-      if (!ep || !audio) return;
-      const pos = played ? audio.duration || ep.duration_sec || audio.currentTime : audio.currentTime;
-      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : ep.duration_sec;
-      const state: PlaybackState = {
-        episode_id: ep.id,
-        position_sec: Math.max(0, Math.round(pos * 10) / 10),
-        duration_sec: Math.max(0, Math.round(dur * 10) / 10),
-        played,
-        updated_at: new Date().toISOString(),
-      };
-      lastStateUpdatedAtRef.current = state.updated_at;
-      queuePendingPlayback(state);
-      onProgressSync(state, immediate);
-    },
-    [onProgressSync],
-  );
+  const onProgressSyncRef = useRef(onProgressSync);
+  onProgressSyncRef.current = onProgressSync;
+
+  const onEpisodeEndedRef = useRef(onEpisodeEnded);
+  onEpisodeEndedRef.current = onEpisodeEnded;
+
+  const reportProgress = useCallback((played = false, immediate = false) => {
+    const ep = episodeRef.current;
+    const audio = audioRef.current;
+    if (!ep || !audio) return;
+    const pos = played ? audio.duration || ep.duration_sec || audio.currentTime : audio.currentTime;
+    const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : ep.duration_sec;
+    const state: PlaybackState = {
+      episode_id: ep.id,
+      position_sec: Math.max(0, Math.round(pos * 10) / 10),
+      duration_sec: Math.max(0, Math.round(dur * 10) / 10),
+      played,
+      updated_at: new Date().toISOString(),
+    };
+    lastStateUpdatedAtRef.current = state.updated_at;
+    queuePendingPlayback(state);
+    onProgressSyncRef.current(state, immediate);
+  }, []);
 
   const playEpisode = useCallback(
     async (episode: Episode, podcast: Podcast | null = null, startAt?: number) => {
@@ -116,7 +119,7 @@ export function PlayerProvider({
           prevDur > 0 && prevPos >= prevDur * 0.5 && prevDur - prevPos <= 180;
         reportProgress(nearEnd, true);
         if (nearEnd) {
-          onEpisodeEnded(prevEp);
+          onEpisodeEndedRef.current(prevEp);
         }
       }
 
@@ -277,7 +280,7 @@ export function PlayerProvider({
       setIsPlaying(false);
       reportProgress(true, true);
       if (episodeRef.current) {
-        onEpisodeEnded(episodeRef.current);
+        onEpisodeEndedRef.current(episodeRef.current);
       }
     };
     const handleTimeUpdate = () => {
@@ -344,7 +347,7 @@ export function PlayerProvider({
         URL.revokeObjectURL(objectUrlRef.current);
       }
     };
-  }, [onEpisodeEnded, reportProgress]);
+  }, [reportProgress]);
 
   // Linux desktop / browser Media Session API integration (MPRIS / media keys)
   useEffect(() => {
