@@ -240,35 +240,12 @@ export function App() {
     });
   }, []);
 
-  const handleProgressSync = useCallback(
-    (state: PlaybackState, immediate = false) => {
-      setEpisodesById((prev) => {
-        const ep = prev[state.episode_id];
-        if (!ep) return prev;
-        return { ...prev, [state.episode_id]: { ...ep, playback_state: state } };
-      });
-      if (state.played && prefs.autoDeletePlayed && downloadedIds.has(state.episode_id)) {
-        void handleRemoveDownload(state.episode_id);
-      }
-      if (immediate && session) {
-        void client
-          .updateEpisodeState(state.episode_id, {
-            position_sec: state.position_sec,
-            duration_sec: state.duration_sec,
-            played: state.played,
-            updated_at: state.updated_at,
-          })
-          .then(() => clearPendingPlayback())
-          .catch(() => {
-            // Remains in offline outbox until next sync
-          });
-      }
-    },
-    [client, downloadedIds, handleRemoveDownload, prefs.autoDeletePlayed, session],
-  );
+  const queueIdsRef = useRef(queueIds);
+  queueIdsRef.current = queueIds;
 
   const handleUpdateQueue = useCallback(
     (nextIds: string[]) => {
+      queueIdsRef.current = nextIds;
       setQueueIds(nextIds);
       savePendingQueue(nextIds);
       void syncWithServer(false);
@@ -284,8 +261,36 @@ export function App() {
     [handleUpdateQueue, queueIds],
   );
 
-  const queueIdsRef = useRef(queueIds);
-  queueIdsRef.current = queueIds;
+  const handleProgressSync = useCallback(
+    (state: PlaybackState, immediate = false) => {
+      setEpisodesById((prev) => {
+        const ep = prev[state.episode_id];
+        if (!ep) return prev;
+        return { ...prev, [state.episode_id]: { ...ep, playback_state: state } };
+      });
+      if (state.played && prefs.autoDeletePlayed && downloadedIds.has(state.episode_id)) {
+        void handleRemoveDownload(state.episode_id);
+      }
+      if (state.played && queueIdsRef.current.includes(state.episode_id)) {
+        handleUpdateQueue(queueIdsRef.current.filter((id) => id !== state.episode_id));
+        return;
+      }
+      if (immediate && session) {
+        void client
+          .updateEpisodeState(state.episode_id, {
+            position_sec: state.position_sec,
+            duration_sec: state.duration_sec,
+            played: state.played,
+            updated_at: state.updated_at,
+          })
+          .then(() => clearPendingPlayback())
+          .catch(() => {
+            // Remains in offline outbox until next sync
+          });
+      }
+    },
+    [client, downloadedIds, handleRemoveDownload, handleUpdateQueue, prefs.autoDeletePlayed, session],
+  );
 
   const handleEpisodeEnded = useCallback(
     (ep: Episode) => {

@@ -184,8 +184,11 @@ class FoonpodRepository(
                 updatedAt = now
             )
         )
-        if (played && prefs.getPrefs().autoDeletePlayed) {
-            deleteDownload(episodeId)
+        if (played) {
+            if (prefs.getPrefs().autoDeletePlayed) {
+                deleteDownload(episodeId)
+            }
+            removeFromQueue(episodeId)
         }
         if (triggerSync) {
             SyncWorker.enqueueOneShot(context)

@@ -396,7 +396,41 @@ func (s *Store) UpsertPlaybackStateLWW(ctx context.Context, userID, deviceID str
 			updated_at = excluded.updated_at,
 			updated_by_device_id = excluded.updated_by_device_id
 	`, userID, ps.EpisodeID, ps.PositionSec, ps.DurationSec, playedInt, ps.UpdatedAt, deviceID)
-	return ps, true, err
+	if err != nil {
+		return ps, false, err
+	}
+
+	if ps.Played {
+		if err := s.removeEpisodeFromQueueIfNotNewer(ctx, userID, ps.EpisodeID, incomingTime, ps.UpdatedAt); err != nil {
+			return ps, true, err
+		}
+	}
+	return ps, true, nil
+}
+
+func (s *Store) removeEpisodeFromQueueIfNotNewer(ctx context.Context, userID, episodeID string, incomingTime time.Time, normalizedTS string) error {
+	var existingUpdated string
+	err := s.DB.QueryRowContext(ctx, `SELECT updated_at FROM queue_meta WHERE user_id = ?`, userID).Scan(&existingUpdated)
+	if err == nil {
+		if existingTime, parseErr := parseTimestamp(existingUpdated); parseErr == nil && incomingTime.Before(existingTime) {
+			return nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM queue_items WHERE user_id = ? AND episode_id = ?`, userID, episodeID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		_, err = s.DB.ExecContext(ctx, `
+			INSERT INTO queue_meta (user_id, updated_at) VALUES (?, ?)
+			ON CONFLICT(user_id) DO UPDATE SET updated_at = excluded.updated_at
+		`, userID, normalizedTS)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) GetQueue(ctx context.Context, userID string) ([]string, string, error) {

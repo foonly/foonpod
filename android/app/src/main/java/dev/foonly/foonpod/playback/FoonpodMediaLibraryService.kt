@@ -82,11 +82,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
-                    val epId = currentEpisodeId()
                     persistCurrentPosition(played = true, triggerSync = true)
-                    if (epId != null) {
-                        serviceScope.launch { repository.removeFromQueue(epId) }
-                    }
                 }
                 pushWidgetUpdate()
             }
@@ -108,9 +104,6 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                             played = nearEnd,
                             triggerSync = true
                         )
-                        if (nearEnd) {
-                            repository.removeFromQueue(prevEpId)
-                        }
                     }
                 }
 

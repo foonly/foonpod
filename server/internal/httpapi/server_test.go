@@ -270,3 +270,142 @@ func TestEndToEndSyncAndSegments(t *testing.T) {
 		t.Fatalf("unexpected range body: %q", streamRec.Body.String())
 	}
 }
+
+func TestMarkingEpisodePlayedRemovesFromQueue(t *testing.T) {
+	_, router := setupTestServer(t)
+
+	var rssServer *httptest.Server
+	rssServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>Queue Test Pod</title>
+  <item>
+    <guid>g1</guid>
+    <title>Episode 1</title>
+    <enclosure url="` + rssServer.URL + `/ep1.mp3" length="10" type="audio/mpeg" />
+  </item>
+  <item>
+    <guid>g2</guid>
+    <title>Episode 2</title>
+    <enclosure url="` + rssServer.URL + `/ep2.mp3" length="10" type="audio/mpeg" />
+  </item>
+</channel></rss>`))
+	}))
+	defer rssServer.Close()
+
+	regRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+		"username":    "alice",
+		"password":    "supersecret",
+		"device_name": "Web",
+		"platform":    "web",
+	})
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register failed: %d %s", regRec.Code, regRec.Body.String())
+	}
+	var authResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(regRec.Body.Bytes(), &authResp)
+
+	subRec := doJSON(t, router, http.MethodPost, "/api/v1/podcasts", authResp.Token, map[string]string{
+		"feed_url": rssServer.URL + "/feed.xml",
+	})
+	if subRec.Code != http.StatusCreated {
+		t.Fatalf("subscribe failed: %d %s", subRec.Code, subRec.Body.String())
+	}
+	var subResp struct {
+		Podcast db.Podcast `json:"podcast"`
+	}
+	_ = json.Unmarshal(subRec.Body.Bytes(), &subResp)
+
+	epRec := doJSON(t, router, http.MethodGet, "/api/v1/podcasts/"+subResp.Podcast.ID+"/episodes", authResp.Token, nil)
+	var epResp struct {
+		Episodes []db.Episode `json:"episodes"`
+	}
+	_ = json.Unmarshal(epRec.Body.Bytes(), &epResp)
+	if len(epResp.Episodes) != 2 {
+		t.Fatalf("expected 2 episodes, got %d", len(epResp.Episodes))
+	}
+	ep1 := epResp.Episodes[0].ID
+	ep2 := epResp.Episodes[1].ID
+
+	t1 := time.Now().UTC()
+	t2 := t1.Add(time.Minute)
+	t3 := t2.Add(time.Minute)
+	t4 := t3.Add(time.Minute)
+
+	// Add both episodes to the queue
+	qRec := doJSON(t, router, http.MethodPut, "/api/v1/queue", authResp.Token, map[string]any{
+		"episode_ids": []string{ep1, ep2},
+		"updated_at":  t1.Format(time.RFC3339Nano),
+	})
+	if qRec.Code != http.StatusOK {
+		t.Fatalf("put queue failed: %d %s", qRec.Code, qRec.Body.String())
+	}
+
+	// Mark ep1 as played via PUT /episodes/{id}/state -> should remove ep1 from queue, keeping ep2
+	stateRec := doJSON(t, router, http.MethodPut, "/api/v1/episodes/"+ep1+"/state", authResp.Token, map[string]any{
+		"position_sec": 600,
+		"duration_sec": 600,
+		"played":       true,
+		"updated_at":   t2.Format(time.RFC3339Nano),
+	})
+	if stateRec.Code != http.StatusOK {
+		t.Fatalf("update state failed: %d %s", stateRec.Code, stateRec.Body.String())
+	}
+
+	getQRec := doJSON(t, router, http.MethodGet, "/api/v1/queue", authResp.Token, nil)
+	var qResp struct {
+		EpisodeIDs []string `json:"episode_ids"`
+	}
+	_ = json.Unmarshal(getQRec.Body.Bytes(), &qResp)
+	if len(qResp.EpisodeIDs) != 1 || qResp.EpisodeIDs[0] != ep2 {
+		t.Fatalf("expected queue [%s] after marking ep1 played, got %v", ep2, qResp.EpisodeIDs)
+	}
+
+	// Mark ep2 as played via POST /sync -> should remove ep2 from queue in the returned delta
+	syncRec := doJSON(t, router, http.MethodPost, "/api/v1/sync", authResp.Token, map[string]any{
+		"playback_updates": []map[string]any{
+			{
+				"episode_id":   ep2,
+				"position_sec": 600,
+				"duration_sec": 600,
+				"played":       true,
+				"updated_at":   t3.Format(time.RFC3339Nano),
+			},
+		},
+	})
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("sync failed: %d %s", syncRec.Code, syncRec.Body.String())
+	}
+	var delta db.SyncDeltaResult
+	_ = json.Unmarshal(syncRec.Body.Bytes(), &delta)
+	if len(delta.Queue) != 0 {
+		t.Fatalf("expected empty queue after marking ep2 played via sync, got %v", delta.Queue)
+	}
+
+	// Re-add ep1 to queue at t4, then send an older played=true update at t3 -> should NOT remove ep1
+	reAddRec := doJSON(t, router, http.MethodPut, "/api/v1/queue", authResp.Token, map[string]any{
+		"episode_ids": []string{ep1},
+		"updated_at":  t4.Format(time.RFC3339Nano),
+	})
+	if reAddRec.Code != http.StatusOK {
+		t.Fatalf("re-add queue failed: %d %s", reAddRec.Code, reAddRec.Body.String())
+	}
+	olderStateRec := doJSON(t, router, http.MethodPut, "/api/v1/episodes/"+ep1+"/state", authResp.Token, map[string]any{
+		"position_sec": 600,
+		"duration_sec": 600,
+		"played":       true,
+		"updated_at":   t3.Format(time.RFC3339Nano),
+	})
+	if olderStateRec.Code != http.StatusOK {
+		t.Fatalf("older state failed: %d %s", olderStateRec.Code, olderStateRec.Body.String())
+	}
+	getQRec2 := doJSON(t, router, http.MethodGet, "/api/v1/queue", authResp.Token, nil)
+	qResp.EpisodeIDs = nil
+	_ = json.Unmarshal(getQRec2.Body.Bytes(), &qResp)
+	if len(qResp.EpisodeIDs) != 1 || qResp.EpisodeIDs[0] != ep1 {
+		t.Fatalf("expected ep1 to remain in queue when played update is older than queue, got %v", qResp.EpisodeIDs)
+	}
+}
