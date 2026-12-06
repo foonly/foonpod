@@ -19,15 +19,44 @@ interface FoonpodDao {
     @Query("SELECT * FROM podcasts WHERE id = :podcastId LIMIT 1")
     suspend fun getPodcast(podcastId: String): PodcastEntity?
 
+    @Query("SELECT * FROM podcasts WHERE id = :podcastId LIMIT 1")
+    fun observePodcast(podcastId: String): Flow<PodcastEntity?>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPodcasts(podcasts: List<PodcastEntity>)
 
     @Query("UPDATE podcasts SET unsubscribedAt = :now, updatedAt = :now WHERE id = :podcastId")
     suspend fun markUnsubscribed(podcastId: String, now: String)
 
+    @Query("UPDATE podcasts SET includeFilter = :includeFilter, excludeFilter = :excludeFilter, updatedAt = :now WHERE id = :podcastId")
+    suspend fun updatePodcastFilters(podcastId: String, includeFilter: String, excludeFilter: String, now: String)
+
     // Episodes
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEpisodes(episodes: List<EpisodeEntity>)
+
+    @Query(
+        """
+        SELECT e.*,
+               p.title AS podcastTitle,
+               p.author AS podcastAuthor,
+               p.imageUrl AS podcastImageUrl,
+               ps.positionSec AS positionSec,
+               ps.durationSec AS stateDurationSec,
+               ps.played AS played,
+               d.localPath AS localPath,
+               d.status AS downloadStatus,
+               d.progress AS downloadProgress,
+               (SELECT COUNT(1) FROM episode_segments s WHERE s.episodeId = e.id AND s.kind = 'ad') AS adSegmentCount
+        FROM episodes e
+        JOIN podcasts p ON p.id = e.podcastId AND p.unsubscribedAt IS NULL
+        LEFT JOIN playback_states ps ON ps.episodeId = e.id
+        LEFT JOIN downloads d ON d.episodeId = e.id
+        ORDER BY e.publishedAt DESC
+        LIMIT :limit
+        """
+    )
+    fun observeRecentEpisodes(limit: Int = 8): Flow<List<EpisodeWithDetails>>
 
     @Query(
         """

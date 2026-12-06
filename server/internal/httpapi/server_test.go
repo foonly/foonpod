@@ -409,3 +409,95 @@ func TestMarkingEpisodePlayedRemovesFromQueue(t *testing.T) {
 		t.Fatalf("expected ep1 to remain in queue when played update is older than queue, got %v", qResp.EpisodeIDs)
 	}
 }
+
+func TestSubscriptionEpisodeFilters(t *testing.T) {
+	_, router := setupTestServer(t)
+
+	var rssServer *httptest.Server
+	rssServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>Filter Test Pod</title>
+  <item>
+    <guid>g1</guid>
+    <title>Episode 1: Main Show</title>
+    <enclosure url="` + rssServer.URL + `/ep1.mp3" length="10" type="audio/mpeg" />
+  </item>
+  <item>
+    <guid>g2</guid>
+    <title>Trailer: Coming Soon</title>
+    <enclosure url="` + rssServer.URL + `/ep2.mp3" length="10" type="audio/mpeg" />
+  </item>
+  <item>
+    <guid>g3</guid>
+    <title>Episode 2: Bonus Rebroadcast</title>
+    <enclosure url="` + rssServer.URL + `/ep3.mp3" length="10" type="audio/mpeg" />
+  </item>
+</channel></rss>`))
+	}))
+	defer rssServer.Close()
+
+	regRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+		"username":    "alice",
+		"password":    "supersecret",
+		"device_name": "Web",
+		"platform":    "web",
+	})
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register failed: %d %s", regRec.Code, regRec.Body.String())
+	}
+	var authResp struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(regRec.Body.Bytes(), &authResp)
+
+	subRec := doJSON(t, router, http.MethodPost, "/api/v1/podcasts", authResp.Token, map[string]string{
+		"feed_url": rssServer.URL + "/feed.xml",
+	})
+	if subRec.Code != http.StatusCreated {
+		t.Fatalf("subscribe failed: %d %s", subRec.Code, subRec.Body.String())
+	}
+	var subResp struct {
+		Podcast db.Podcast `json:"podcast"`
+	}
+	_ = json.Unmarshal(subRec.Body.Bytes(), &subResp)
+	podID := subResp.Podcast.ID
+
+	// Set include + exclude filters: only "Episode" titles, excluding "Bonus, Trailer"
+	fRec := doJSON(t, router, http.MethodPut, "/api/v1/podcasts/"+podID+"/filters", authResp.Token, map[string]string{
+		"include_filter": "episode",
+		"exclude_filter": "bonus, trailer",
+	})
+	if fRec.Code != http.StatusOK {
+		t.Fatalf("update filters failed: %d %s", fRec.Code, fRec.Body.String())
+	}
+
+	// Verify GET /podcasts returns filters and filtered counts (only 1 of 3 episodes matches)
+	listRec := doJSON(t, router, http.MethodGet, "/api/v1/podcasts", authResp.Token, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list podcasts failed: %d", listRec.Code)
+	}
+	var listResp struct {
+		Podcasts []db.Podcast `json:"podcasts"`
+	}
+	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
+	if len(listResp.Podcasts) != 1 {
+		t.Fatalf("expected 1 podcast, got %d", len(listResp.Podcasts))
+	}
+	p := listResp.Podcasts[0]
+	if p.IncludeFilter != "episode" || p.ExcludeFilter != "bonus, trailer" {
+		t.Fatalf("unexpected filters: include=%q exclude=%q", p.IncludeFilter, p.ExcludeFilter)
+	}
+	if p.EpisodeCount != 1 || p.UnplayedCount != 1 {
+		t.Fatalf("expected filtered counts 1/1, got %d/%d", p.EpisodeCount, p.UnplayedCount)
+	}
+
+	// Verify POST /sync includes updated filters
+	syncRec := doJSON(t, router, http.MethodPost, "/api/v1/sync", authResp.Token, map[string]any{})
+	var delta db.SyncDeltaResult
+	_ = json.Unmarshal(syncRec.Body.Bytes(), &delta)
+	if len(delta.Podcasts) != 1 || delta.Podcasts[0].IncludeFilter != "episode" || delta.Podcasts[0].ExcludeFilter != "bonus, trailer" {
+		t.Fatalf("expected filters in sync delta, got %+v", delta.Podcasts)
+	}
+}

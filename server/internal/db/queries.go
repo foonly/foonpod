@@ -156,10 +156,73 @@ func (s *Store) GetPodcast(ctx context.Context, podcastID string) (Podcast, erro
 	return p, err
 }
 
+func splitFilterTerms(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r'
+	})
+	var terms []string
+	for _, p := range parts {
+		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+			terms = append(terms, t)
+		}
+	}
+	return terms
+}
+
+// MatchesEpisodeFilter reports whether an episode title passes a subscription's
+// optional include and exclude string filters (comma- or newline-separated, case-insensitive).
+func MatchesEpisodeFilter(title, includeFilter, excludeFilter string) bool {
+	inc := splitFilterTerms(includeFilter)
+	exc := splitFilterTerms(excludeFilter)
+	if len(inc) == 0 && len(exc) == 0 {
+		return true
+	}
+	lower := strings.ToLower(title)
+	if len(inc) > 0 {
+		matched := false
+		for _, term := range inc {
+			if strings.Contains(lower, term) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	for _, term := range exc {
+		if strings.Contains(lower, term) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) UpdateSubscriptionFilters(ctx context.Context, userID, podcastID, includeFilter, excludeFilter string) error {
+	now := NowUTC()
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE subscriptions
+		SET include_filter = ?, exclude_filter = ?, updated_at = ?
+		WHERE user_id = ? AND podcast_id = ? AND unsubscribed_at IS NULL
+	`, strings.TrimSpace(includeFilter), strings.TrimSpace(excludeFilter), now, userID, podcastID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) ListSubscribedPodcasts(ctx context.Context, userID string) ([]Podcast, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT p.id, p.feed_url, p.title, p.author, p.description, p.image_url, p.last_fetched_at,
 		       s.subscribed_at, s.unsubscribed_at, s.updated_at,
+		       s.include_filter, s.exclude_filter,
 		       (SELECT COUNT(1) FROM episodes e WHERE e.podcast_id = p.id) AS episode_count,
 		       (SELECT COUNT(1) FROM episodes e
 		        LEFT JOIN playback_states ps ON ps.episode_id = e.id AND ps.user_id = s.user_id
@@ -179,13 +242,52 @@ func (s *Store) ListSubscribedPodcasts(ctx context.Context, userID string) ([]Po
 		var p Podcast
 		if err := rows.Scan(
 			&p.ID, &p.FeedURL, &p.Title, &p.Author, &p.Description, &p.ImageURL, &p.LastFetchedAt,
-			&p.SubscribedAt, &p.UnsubscribedAt, &p.UpdatedAt, &p.EpisodeCount, &p.UnplayedCount,
+			&p.SubscribedAt, &p.UnsubscribedAt, &p.UpdatedAt,
+			&p.IncludeFilter, &p.ExcludeFilter,
+			&p.EpisodeCount, &p.UnplayedCount,
 		); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Recompute counts for subscriptions that have episode filters configured
+	for i := range out {
+		if strings.TrimSpace(out[i].IncludeFilter) == "" && strings.TrimSpace(out[i].ExcludeFilter) == "" {
+			continue
+		}
+		epRows, err := s.DB.QueryContext(ctx, `
+			SELECT e.title, COALESCE(ps.played, 0)
+			FROM episodes e
+			LEFT JOIN playback_states ps ON ps.episode_id = e.id AND ps.user_id = ?
+			WHERE e.podcast_id = ?
+		`, userID, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		total, unplayed := 0, 0
+		for epRows.Next() {
+			var title string
+			var played int
+			if err := epRows.Scan(&title, &played); err != nil {
+				epRows.Close()
+				return nil, err
+			}
+			if MatchesEpisodeFilter(title, out[i].IncludeFilter, out[i].ExcludeFilter) {
+				total++
+				if played == 0 {
+					unplayed++
+				}
+			}
+		}
+		epRows.Close()
+		out[i].EpisodeCount = total
+		out[i].UnplayedCount = unplayed
+	}
+	return out, nil
 }
 
 func (s *Store) ListAllPodcastsForPolling(ctx context.Context) ([]Podcast, error) {
@@ -847,7 +949,8 @@ func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncD
 	// Podcasts (subscriptions modified since cursor, including soft-unsubscribed)
 	pRows, err := s.DB.QueryContext(ctx, `
 		SELECT p.id, p.feed_url, p.title, p.author, p.description, p.image_url, p.last_fetched_at,
-		       s.subscribed_at, s.unsubscribed_at, s.updated_at
+		       s.subscribed_at, s.unsubscribed_at, s.updated_at,
+		       s.include_filter, s.exclude_filter
 		FROM subscriptions s
 		JOIN podcasts p ON p.id = s.podcast_id
 		WHERE s.user_id = ? AND (? = '' OR s.updated_at > ?)
@@ -860,6 +963,7 @@ func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncD
 		if err := pRows.Scan(
 			&p.ID, &p.FeedURL, &p.Title, &p.Author, &p.Description, &p.ImageURL, &p.LastFetchedAt,
 			&p.SubscribedAt, &p.UnsubscribedAt, &p.UpdatedAt,
+			&p.IncludeFilter, &p.ExcludeFilter,
 		); err != nil {
 			pRows.Close()
 			return res, err

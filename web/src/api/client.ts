@@ -135,6 +135,16 @@ export class FoonpodClient {
     await this.request(`/api/v1/podcasts/${encodeURIComponent(podcastId)}`, { method: 'DELETE' });
   }
 
+  async updatePodcastFilters(
+    podcastId: string,
+    filters: { include_filter: string; exclude_filter: string },
+  ): Promise<{ include_filter: string; exclude_filter: string }> {
+    return this.request(`/api/v1/podcasts/${encodeURIComponent(podcastId)}/filters`, {
+      method: 'PUT',
+      body: JSON.stringify(filters),
+    });
+  }
+
   async refreshPodcast(podcastId: string): Promise<{ not_modified: boolean; episodes_found: number }> {
     return this.request(`/api/v1/podcasts/${encodeURIComponent(podcastId)}/refresh`, {
       method: 'POST',

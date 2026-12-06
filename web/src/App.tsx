@@ -581,6 +581,25 @@ export function App() {
                     navigate('library', null);
                     await syncWithServer(true);
                   }}
+                  onUpdateFilters={async (includeFilter, excludeFilter) => {
+                    const updated = await client.updatePodcastFilters(selectedPodcast.id, {
+                      include_filter: includeFilter,
+                      exclude_filter: excludeFilter,
+                    });
+                    setPodcasts((prev) =>
+                      prev.map((p) =>
+                        p.id === selectedPodcast.id
+                          ? {
+                              ...p,
+                              include_filter: updated.include_filter,
+                              exclude_filter: updated.exclude_filter,
+                            }
+                          : p,
+                      ),
+                    );
+                    const refreshed = await client.listPodcasts();
+                    setPodcasts(refreshed);
+                  }}
                   onDownload={(ep) => void handleDownload(ep)}
                   onRemoveDownload={(id) => void handleRemoveDownload(id)}
                   onTogglePlayed={handleTogglePlayed}
@@ -593,10 +612,23 @@ export function App() {
               ) : tab === 'library' ? (
                 <LibraryPage
                   podcasts={podcasts}
+                  podcastsById={podcastsById}
+                  episodesById={episodesById}
+                  queueIds={queueIds}
+                  downloadedIds={downloadedIds}
+                  downloadProgress={downloadProgress}
+                  detectStatusByEp={detectStatusByEp}
                   syncing={syncing}
                   onSelectPodcast={(p) => navigate('library', p.id)}
                   onGoDiscover={() => navigate('discover', null)}
                   onSyncNow={() => void syncWithServer(false)}
+                  onDownload={(ep) => void handleDownload(ep)}
+                  onRemoveDownload={(id) => void handleRemoveDownload(id)}
+                  onTogglePlayed={handleTogglePlayed}
+                  onAddToQueue={handleAddToQueue}
+                  onAddAdSegment={handleAddAdSegment}
+                  onDeleteSegment={handleDeleteSegment}
+                  onDetectAds={(ep, force) => void handleDetectAds(ep, force)}
                 />
               ) : tab === 'queue' ? (
                 <QueuePage

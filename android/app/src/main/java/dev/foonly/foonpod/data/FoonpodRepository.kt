@@ -90,7 +90,9 @@ class FoonpodRepository(
                         imageUrl = it.imageUrl,
                         lastFetchedAt = it.lastFetchedAt,
                         unsubscribedAt = it.unsubscribedAt,
-                        updatedAt = it.updatedAt
+                        updatedAt = it.updatedAt,
+                        includeFilter = it.includeFilter,
+                        excludeFilter = it.excludeFilter
                     )
                 }
             )
@@ -229,6 +231,14 @@ class FoonpodRepository(
         val session = prefs.getSession() ?: return
         api.unsubscribe(session.serverUrl, session.token, podcastId)
         dao.markUnsubscribed(podcastId, Instant.now().toString())
+    }
+
+    suspend fun updatePodcastFilters(podcastId: String, includeFilter: String, excludeFilter: String) {
+        val inc = includeFilter.trim()
+        val exc = excludeFilter.trim()
+        val session = prefs.getSession() ?: return
+        api.updatePodcastFilters(session.serverUrl, session.token, podcastId, inc, exc)
+        dao.updatePodcastFilters(podcastId, inc, exc, Instant.now().toString())
     }
 
     suspend fun refreshPodcast(podcastId: String) {

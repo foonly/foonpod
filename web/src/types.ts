@@ -30,6 +30,8 @@ export interface Podcast {
   subscribed_at?: string;
   unsubscribed_at?: string | null;
   updated_at?: string;
+  include_filter?: string;
+  exclude_filter?: string;
   episode_count?: number;
   unplayed_count?: number;
 }

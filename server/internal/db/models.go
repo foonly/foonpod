@@ -29,6 +29,8 @@ type Podcast struct {
 	SubscribedAt   string  `json:"subscribed_at,omitempty"`
 	UnsubscribedAt *string `json:"unsubscribed_at,omitempty"`
 	UpdatedAt      string  `json:"updated_at,omitempty"`
+	IncludeFilter  string  `json:"include_filter"`
+	ExcludeFilter  string  `json:"exclude_filter"`
 	EpisodeCount   int     `json:"episode_count,omitempty"`
 	UnplayedCount  int     `json:"unplayed_count,omitempty"`
 }

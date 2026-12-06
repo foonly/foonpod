@@ -1,8 +1,105 @@
-import { useState } from 'react';
-import { ArrowLeft, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Filter, RefreshCw, Trash2 } from 'lucide-react';
 import type { Episode, Podcast } from '../types';
 import { stripHtml } from '../utils/format';
+import { hasPodcastFilter, matchesPodcastFilter } from '../utils/episodeFilter';
 import { EpisodeRow } from '../components/EpisodeRow';
+
+function SubscriptionFilterPanel({
+  podcastId,
+  initialInclude,
+  initialExclude,
+  filterActive,
+  onSave,
+}: {
+  podcastId: string;
+  initialInclude: string;
+  initialExclude: string;
+  filterActive: boolean;
+  onSave: (includeFilter: string, excludeFilter: string) => Promise<void>;
+}) {
+  const [includeDraft, setIncludeDraft] = useState(initialInclude);
+  const [excludeDraft, setExcludeDraft] = useState(initialExclude);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setIncludeDraft(initialInclude);
+    setExcludeDraft(initialExclude);
+  }, [podcastId, initialInclude, initialExclude]);
+
+  async function handleSave() {
+    setSaving(true);
+    try {
+      await onSave(includeDraft.trim(), excludeDraft.trim());
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleClear() {
+    setIncludeDraft('');
+    setExcludeDraft('');
+    setSaving(true);
+    try {
+      await onSave('', '');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium text-zinc-200">Subscription Episode Filters</span>
+        <span className="text-[11px] text-zinc-500">
+          Comma-separated, case-insensitive title matches
+        </span>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1">
+          <span className="block text-zinc-400">Only show episodes matching</span>
+          <input
+            type="text"
+            value={includeDraft}
+            onChange={(e) => setIncludeDraft(e.target.value)}
+            placeholder="e.g. Full Episode, Q&A"
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="block text-zinc-400">Hide episodes matching</span>
+          <input
+            type="text"
+            value={excludeDraft}
+            onChange={(e) => setExcludeDraft(e.target.value)}
+            placeholder="e.g. Trailer, Bonus, Rebroadcast"
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+          />
+        </label>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        {(filterActive || includeDraft || excludeDraft) && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleClear()}
+            className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-zinc-500 disabled:opacity-50"
+          >
+            Clear
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void handleSave()}
+          className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+        >
+          {saving ? 'Saving...' : 'Save Filter'}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function PodcastDetailPage({
   podcast,
@@ -14,6 +111,7 @@ export function PodcastDetailPage({
   onBack,
   onRefresh,
   onUnsubscribe,
+  onUpdateFilters,
   onDownload,
   onRemoveDownload,
   onTogglePlayed,
@@ -32,6 +130,7 @@ export function PodcastDetailPage({
   onBack: () => void;
   onRefresh: () => void;
   onUnsubscribe: () => void;
+  onUpdateFilters: (includeFilter: string, excludeFilter: string) => Promise<void>;
   onDownload: (ep: Episode) => void;
   onRemoveDownload: (epId: string) => void;
   onTogglePlayed: (ep: Episode) => void;
@@ -48,8 +147,21 @@ export function PodcastDetailPage({
   detectStatusByEp: Record<string, string>;
 }) {
   const [filter, setFilter] = useState<'all' | 'unplayed' | 'downloaded'>('all');
+  const [filterPanelOpen, setFilterPanelOpen] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
 
-  const filtered = episodes.filter((ep) => {
+  useEffect(() => {
+    setShowHidden(false);
+  }, [podcast.id, podcast.include_filter, podcast.exclude_filter]);
+
+  const filterActive = hasPodcastFilter(podcast);
+  const matchingSubscriptionFilter = episodes.filter((ep) =>
+    matchesPodcastFilter(ep.title, podcast),
+  );
+  const hiddenCount = episodes.length - matchingSubscriptionFilter.length;
+  const visiblePool = showHidden ? episodes : matchingSubscriptionFilter;
+
+  const filtered = visiblePool.filter((ep) => {
     if (filter === 'unplayed') return !ep.playback_state?.played;
     if (filter === 'downloaded') return downloadedIds.has(ep.id);
     return true;
@@ -67,44 +179,73 @@ export function PodcastDetailPage({
       </button>
 
       {/* Podcast Header */}
-      <div className="flex flex-col gap-5 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 sm:flex-row">
-        {podcast.image_url && (
-          <img
-            src={podcast.image_url}
-            alt={podcast.title}
-            className="h-32 w-32 shrink-0 rounded-xl bg-zinc-800 object-cover shadow-lg"
-          />
-        )}
-        <div className="min-w-0 flex-1 space-y-2">
-          <h2 className="text-2xl font-semibold text-white">{podcast.title}</h2>
-          <p className="text-sm text-indigo-300">{podcast.author}</p>
-          <p className="line-clamp-3 text-xs leading-relaxed text-zinc-400">
-            {stripHtml(podcast.description)}
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              Refresh Feed
-            </button>
-            <button
-              type="button"
-              onClick={onUnsubscribe}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Unsubscribe
-            </button>
+      <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
+        <div className="flex flex-col gap-5 sm:flex-row">
+          {podcast.image_url && (
+            <img
+              src={podcast.image_url}
+              alt={podcast.title}
+              className="h-32 w-32 shrink-0 rounded-xl bg-zinc-800 object-cover shadow-lg"
+            />
+          )}
+          <div className="min-w-0 flex-1 space-y-2">
+            <h2 className="text-2xl font-semibold text-white">{podcast.title}</h2>
+            <p className="text-sm text-indigo-300">{podcast.author}</p>
+            <p className="line-clamp-3 text-xs leading-relaxed text-zinc-400">
+              {stripHtml(podcast.description)}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                Refresh Feed
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterPanelOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                  filterActive
+                    ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                    : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                }`}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                Episode Filter
+                {filterActive && (
+                  <span className="rounded bg-indigo-500/30 px-1.5 py-0.5 text-[10px] font-semibold">
+                    Active
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onUnsubscribe}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Unsubscribe
+              </button>
+            </div>
           </div>
         </div>
+
+        {filterPanelOpen && (
+          <SubscriptionFilterPanel
+            podcastId={podcast.id}
+            initialInclude={podcast.include_filter ?? ''}
+            initialExclude={podcast.exclude_filter ?? ''}
+            filterActive={filterActive}
+            onSave={onUpdateFilters}
+          />
+        )}
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {(['all', 'unplayed', 'downloaded'] as const).map((tab) => (
           <button
             key={tab}
@@ -119,7 +260,21 @@ export function PodcastDetailPage({
             {tab}
           </button>
         ))}
-        <span className="ml-auto text-xs text-zinc-500">{filtered.length} episodes</span>
+        <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
+          <span>{filtered.length} episodes</span>
+          {hiddenCount > 0 && (
+            <>
+              <span>·</span>
+              <button
+                type="button"
+                onClick={() => setShowHidden((v) => !v)}
+                className="text-indigo-400 hover:text-indigo-300 hover:underline"
+              >
+                {showHidden ? 'Apply filter' : `${hiddenCount} hidden by filter`}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Episodes */}

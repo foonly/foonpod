@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
                                     )
                                     currentTab == 0 -> LibraryScreen(
                                         podcasts = podcasts,
+                                        nowPlaying = nowPlaying,
+                                        repository = repository,
                                         syncing = syncing,
                                         onSyncNow = {
                                             scope.launch {
@@ -140,7 +142,9 @@ class MainActivity : ComponentActivity() {
                                                 syncing = false
                                             }
                                         },
-                                        onOpenPodcast = { selectedPodcast = it }
+                                        onOpenPodcast = { selectedPodcast = it },
+                                        onPlayOrToggle = { playOrToggle(it) },
+                                        onSeekOrPlayAt = { ep, sec -> seekOrPlayAt(ep, sec) }
                                     )
                                     currentTab == 1 -> QueueScreen(
                                         nowPlaying = nowPlaying,

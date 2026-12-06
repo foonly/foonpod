@@ -15,7 +15,9 @@ data class PodcastEntity(
     val imageUrl: String,
     val lastFetchedAt: String?,
     val unsubscribedAt: String?,
-    val updatedAt: String
+    val updatedAt: String,
+    val includeFilter: String = "",
+    val excludeFilter: String = ""
 )
 
 @Entity(

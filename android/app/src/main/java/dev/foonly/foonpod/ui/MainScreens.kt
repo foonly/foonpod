@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -25,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import dev.foonly.foonpod.BuildConfig
 import dev.foonly.foonpod.data.FoonpodRepository
+import dev.foonly.foonpod.data.hasEpisodeFilter
+import dev.foonly.foonpod.data.matchesEpisodeFilter
 import dev.foonly.foonpod.data.local.*
 import dev.foonly.foonpod.data.remote.SearchResultDto
 import dev.foonly.foonpod.playback.NowPlayingState
@@ -33,10 +36,23 @@ import kotlinx.coroutines.launch
 @Composable
 fun LibraryScreen(
     podcasts: List<PodcastEntity>,
+    nowPlaying: NowPlayingState,
+    repository: FoonpodRepository,
     syncing: Boolean,
     onSyncNow: () -> Unit,
-    onOpenPodcast: (PodcastEntity) -> Unit
+    onOpenPodcast: (PodcastEntity) -> Unit,
+    onPlayOrToggle: (EpisodeWithDetails) -> Unit,
+    onSeekOrPlayAt: (EpisodeWithDetails, Double) -> Unit
 ) {
+    val rawRecentEpisodes by repository.dao.observeRecentEpisodes(limit = 50).collectAsState(initial = emptyList())
+    val podcastsById = remember(podcasts) { podcasts.associateBy { it.id } }
+    val recentEpisodes = remember(rawRecentEpisodes, podcastsById) {
+        rawRecentEpisodes.filter { ep ->
+            val pod = podcastsById[ep.episode.podcastId]
+            pod != null && matchesEpisodeFilter(ep.episode.title, pod.includeFilter, pod.excludeFilter)
+        }.take(8)
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -61,7 +77,8 @@ fun LibraryScreen(
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(140.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 items(podcasts, key = { it.id }) { podcast ->
                     Card(
@@ -99,6 +116,38 @@ fun LibraryScreen(
                         }
                     }
                 }
+
+                if (recentEpisodes.isNotEmpty()) {
+                    item(key = "hdr_recent", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(modifier = Modifier.padding(top = 12.dp)) {
+                            Text(
+                                "Recent Episodes",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Latest ${recentEpisodes.size} releases from your subscribed feeds",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    items(
+                        recentEpisodes,
+                        key = { "recent_${it.episode.id}" },
+                        span = { GridItemSpan(maxLineSpan) }
+                    ) { ep ->
+                        EpisodeCard(
+                            ep = ep,
+                            nowPlaying = nowPlaying,
+                            repository = repository,
+                            showPodcastTitle = true,
+                            onPlayOrToggle = onPlayOrToggle,
+                            onSeekOrPlayAt = onSeekOrPlayAt
+                        )
+                    }
+                }
             }
         }
     }
@@ -114,15 +163,104 @@ fun PodcastDetailScreen(
     onSeekOrPlayAt: (EpisodeWithDetails, Double) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val livePodcast by repository.dao.observePodcast(podcast.id).collectAsState(initial = podcast)
+    val currentPodcast = livePodcast ?: podcast
     val episodes by repository.dao.observePodcastEpisodes(podcast.id).collectAsState(initial = emptyList())
     var filter by remember { mutableStateOf("all") }
+    var showFilterDialog by remember { mutableStateOf(false) }
+    var showHidden by remember { mutableStateOf(false) }
 
-    val filtered = remember(episodes, filter) {
-        when (filter) {
-            "unplayed" -> episodes.filter { !it.isPlayed }
-            "downloaded" -> episodes.filter { it.isDownloaded }
-            else -> episodes
+    val filterActive = hasEpisodeFilter(currentPodcast.includeFilter, currentPodcast.excludeFilter)
+    val matchingSubFilter = remember(episodes, currentPodcast.includeFilter, currentPodcast.excludeFilter) {
+        episodes.filter {
+            matchesEpisodeFilter(it.episode.title, currentPodcast.includeFilter, currentPodcast.excludeFilter)
         }
+    }
+    val hiddenCount = episodes.size - matchingSubFilter.size
+    val visiblePool = if (showHidden) episodes else matchingSubFilter
+
+    val filtered = remember(visiblePool, filter) {
+        when (filter) {
+            "unplayed" -> visiblePool.filter { !it.isPlayed }
+            "downloaded" -> visiblePool.filter { it.isDownloaded }
+            else -> visiblePool
+        }
+    }
+
+    if (showFilterDialog) {
+        var includeDraft by remember(currentPodcast.includeFilter) { mutableStateOf(currentPodcast.includeFilter) }
+        var excludeDraft by remember(currentPodcast.excludeFilter) { mutableStateOf(currentPodcast.excludeFilter) }
+        var saving by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!saving) showFilterDialog = false },
+            title = { Text("Episode Filter") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Comma-separated, case-insensitive title matches.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = includeDraft,
+                        onValueChange = { includeDraft = it },
+                        label = { Text("Only show matching") },
+                        placeholder = { Text("e.g. Full Episode, Q&A") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = excludeDraft,
+                        onValueChange = { excludeDraft = it },
+                        label = { Text("Hide matching") },
+                        placeholder = { Text("e.g. Trailer, Bonus") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !saving,
+                    onClick = {
+                        scope.launch {
+                            saving = true
+                            runCatching {
+                                repository.updatePodcastFilters(podcast.id, includeDraft, excludeDraft)
+                            }
+                            saving = false
+                            showFilterDialog = false
+                        }
+                    }
+                ) {
+                    Text(if (saving) "Saving..." else "Save")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (filterActive || includeDraft.isNotBlank() || excludeDraft.isNotBlank()) {
+                        TextButton(
+                            enabled = !saving,
+                            onClick = {
+                                scope.launch {
+                                    saving = true
+                                    runCatching {
+                                        repository.updatePodcastFilters(podcast.id, "", "")
+                                    }
+                                    saving = false
+                                    showFilterDialog = false
+                                }
+                            }
+                        ) {
+                            Text("Clear")
+                        }
+                    }
+                    TextButton(enabled = !saving, onClick = { showFilterDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -136,12 +274,19 @@ fun PodcastDetailScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Text(
-                podcast.title,
+                currentPodcast.title,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            IconButton(onClick = { showFilterDialog = true }) {
+                Icon(
+                    Icons.Default.FilterList,
+                    contentDescription = "Episode Filter",
+                    tint = if (filterActive) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                )
+            }
             IconButton(onClick = { scope.launch { runCatching { repository.refreshPodcast(podcast.id) } } }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh")
             }
@@ -156,8 +301,11 @@ fun PodcastDetailScreen(
         }
 
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             listOf("all" to "All", "unplayed" to "Unplayed", "downloaded" to "Downloaded").forEach { (key, label) ->
                 FilterChip(
@@ -165,6 +313,15 @@ fun PodcastDetailScreen(
                     onClick = { filter = key },
                     label = { Text(label) }
                 )
+            }
+            if (hiddenCount > 0) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { showHidden = !showHidden }) {
+                    Text(
+                        if (showHidden) "Apply filter" else "$hiddenCount hidden",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
             }
         }
 

@@ -52,7 +52,9 @@ data class PodcastDto(
     @SerialName("image_url") val imageUrl: String = "",
     @SerialName("last_fetched_at") val lastFetchedAt: String? = null,
     @SerialName("unsubscribed_at") val unsubscribedAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String = ""
+    @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("include_filter") val includeFilter: String = "",
+    @SerialName("exclude_filter") val excludeFilter: String = ""
 )
 
 @Serializable
@@ -147,6 +149,12 @@ private data class SearchResponseDto(val results: List<SearchResultDto> = emptyL
 private data class SubscribeRequestDto(@SerialName("feed_url") val feedUrl: String)
 
 @Serializable
+private data class UpdateFiltersRequestDto(
+    @SerialName("include_filter") val includeFilter: String,
+    @SerialName("exclude_filter") val excludeFilter: String
+)
+
+@Serializable
 private data class ErrorDto(val error: String = "Request failed")
 
 class FoonpodApi {
@@ -189,6 +197,17 @@ class FoonpodApi {
 
     suspend fun unsubscribe(serverUrl: String, token: String, podcastId: String) {
         executeRaw(serverUrl, "/api/v1/podcasts/$podcastId", "DELETE", token, null)
+    }
+
+    suspend fun updatePodcastFilters(
+        serverUrl: String,
+        token: String,
+        podcastId: String,
+        includeFilter: String,
+        excludeFilter: String
+    ) {
+        val body = json.encodeToString(UpdateFiltersRequestDto(includeFilter, excludeFilter))
+        executeRaw(serverUrl, "/api/v1/podcasts/$podcastId/filters", "PUT", token, body)
     }
 
     suspend fun refreshPodcast(serverUrl: String, token: String, podcastId: String) {

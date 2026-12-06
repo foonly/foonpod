@@ -17,8 +17,14 @@ export function formatDate(iso: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+const stripHtmlCache = new Map<string, string>();
+const STRIP_HTML_CACHE_MAX = 2000;
+
 export function stripHtml(raw: string): string {
   if (!raw) return '';
+  const cached = stripHtmlCache.get(raw);
+  if (cached !== undefined) return cached;
+
   let text = raw;
   if (typeof DOMParser !== 'undefined') {
     const parser = new DOMParser();
@@ -30,8 +36,14 @@ export function stripHtml(raw: string): string {
       text = next;
     }
   }
-  return text
+  const result = text
     .replace(/<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (stripHtmlCache.size >= STRIP_HTML_CACHE_MAX) {
+    stripHtmlCache.clear();
+  }
+  stripHtmlCache.set(raw, result);
+  return result;
 }

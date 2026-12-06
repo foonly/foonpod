@@ -66,6 +66,7 @@ func (s *Server) Router() http.Handler {
 			r.Get("/podcasts", s.handleListPodcasts)
 			r.Post("/podcasts", s.handleSubscribePodcast)
 			r.Delete("/podcasts/{id}", s.handleUnsubscribePodcast)
+			r.Put("/podcasts/{id}/filters", s.handleUpdatePodcastFilters)
 			r.Post("/podcasts/{id}/refresh", s.handleRefreshPodcast)
 			r.Get("/podcasts/{id}/episodes", s.handleListEpisodes)
 
@@ -329,6 +330,33 @@ func (s *Server) handleUnsubscribePodcast(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleUpdatePodcastFilters(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	id := chi.URLParam(r, "id")
+	var req struct {
+		IncludeFilter string `json:"include_filter"`
+		ExcludeFilter string `json:"exclude_filter"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	inc := strings.TrimSpace(req.IncludeFilter)
+	exc := strings.TrimSpace(req.ExcludeFilter)
+	if err := s.Store.UpdateSubscriptionFilters(r.Context(), u.ID, id, inc, exc); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "subscription not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"include_filter": inc,
+		"exclude_filter": exc,
+	})
 }
 
 func (s *Server) handleRefreshPodcast(w http.ResponseWriter, r *http.Request) {
