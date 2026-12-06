@@ -22,6 +22,17 @@ make build-android  # Dockerized Gradle build + unit tests -> bin/foonpod-debug.
 docker compose up --build
 ```
 
+## Android Auto
+
+Because Foonpod is sideloaded (installed from a GitHub Release APK or built locally) rather than installed via the Google Play Store, Android Auto hides it from the car launcher by default. To enable sideloaded apps in Android Auto:
+
+1. Open **Settings → Connected devices → Connection preferences → Android Auto** on your phone (or search for **Android Auto** in Settings).
+2. Scroll to the bottom and tap **Version** (or **Version and permission info**) **10 times** until prompted to enable developer settings, then tap **OK**.
+3. Tap the **⋮** menu in the top-right corner and open **Developer settings**.
+4. Scroll down and enable **Unknown sources**.
+5. *(Optional)* Return to Android Auto settings, open **Customize launcher**, and verify that **Foonpod** is checked.
+6. Reconnect to your car (or restart Android Auto) for Foonpod to appear in the launcher.
+
 ## Deploying to Your Linux Server (`foonpod.foonly.dev`)
 
 ### 1. One-Time Server Setup
@@ -63,6 +74,12 @@ Add these **Repository Secrets** in GitHub (**Settings → Secrets and variables
 | `DEPLOY_PORT` | *(Optional)* SSH port (defaults to `22`) |
 
 Every push to `main` builds the embedded Linux `amd64` binary and deploys it to your server automatically. Pushing a tag like `v0.14.0` also publishes a GitHub Release with both the Linux server binary and the Android APK.
+
+## Versioning & Releases
+
+Releases are managed with `foonver` via `make release` (`foonver auto --push`):
+
+- **Android app updates = major bump**: Any change that requires updating the Android app must be marked as a breaking change in its commit message (e.g., `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer) so that the **major** version is bumped.
 
 ## Environment Variables
 
