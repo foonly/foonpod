@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0 (2026-12-06)
+
+#### Features
+
+- add recent episodes in library and per-subscription episode filters (7bf603f)
+
 ## 0.13.0 (2026-12-06)
 
 #### Features
