@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Filter, RefreshCw, Trash2 } from 'lucide-react';
+import type { FoonpodClient } from '../api/client';
 import type { Episode, Podcast } from '../types';
 import { stripHtml } from '../utils/format';
 import { hasPodcastFilter, matchesPodcastFilter } from '../utils/episodeFilter';
@@ -102,6 +103,7 @@ function SubscriptionFilterPanel({
 }
 
 export function PodcastDetailPage({
+  client,
   podcast,
   episodes,
   downloadedIds,
@@ -119,8 +121,10 @@ export function PodcastDetailPage({
   onAddAdSegment,
   onDeleteSegment,
   onDetectAds,
+  onRefreshEpisode,
   detectStatusByEp,
 }: {
+  client: FoonpodClient;
   podcast: Podcast;
   episodes: Episode[];
   downloadedIds: Set<string>;
@@ -144,6 +148,7 @@ export function PodcastDetailPage({
   ) => Promise<void>;
   onDeleteSegment: (epId: string, segmentId: string) => Promise<void>;
   onDetectAds: (ep: Episode, force?: boolean) => void;
+  onRefreshEpisode: (ep: Episode) => Promise<void>;
   detectStatusByEp: Record<string, string>;
 }) {
   const [filter, setFilter] = useState<'all' | 'unplayed' | 'downloaded'>('all');
@@ -282,6 +287,7 @@ export function PodcastDetailPage({
         {filtered.map((ep) => (
           <EpisodeRow
             key={ep.id}
+            client={client}
             episode={ep}
             podcast={podcast}
             isDownloaded={downloadedIds.has(ep.id)}
@@ -295,6 +301,7 @@ export function PodcastDetailPage({
             onAddAdSegment={onAddAdSegment}
             onDeleteSegment={onDeleteSegment}
             onDetectAds={onDetectAds}
+            onRefreshEpisode={onRefreshEpisode}
           />
         ))}
       </div>

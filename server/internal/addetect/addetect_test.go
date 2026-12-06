@@ -155,74 +155,34 @@ func TestAnalyzeEpisodeWithRSSTranscriptAndMockLLM(t *testing.T) {
 	}
 }
 
-func TestAnalyzeAudioWithGeminiMock(t *testing.T) {
-	store, err := db.Open(":memory:")
-	if err != nil {
-		t.Fatalf("open db: %v", err)
+func TestCheckTranscriptSanity(t *testing.T) {
+	okRes := CheckTranscriptSanity(
+		3600,
+		"cached_file",
+		[]db.TranscriptUtterance{{StartSec: 0, EndSec: 3550, Text: "done"}},
+		[]db.EpisodeSegment{{StartSec: 100, EndSec: 200}},
+	)
+	if okRes.Status != "ok" || len(okRes.Warnings) != 0 {
+		t.Fatalf("expected ok sanity, got %+v", okRes)
 	}
-	defer store.Close()
 
-	deleted := false
-	var mockSrv *httptest.Server
-	mockSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/ep.mp3":
-			w.Header().Set("Content-Type", "audio/mpeg")
-			_, _ = w.Write([]byte("fake-mp3-audio-bytes"))
-		case r.URL.Path == "/upload/v1beta/files" && r.Header.Get("X-Goog-Upload-Command") == "start":
-			w.Header().Set("X-Goog-Upload-URL", mockSrv.URL+"/upload-session/1")
-			w.WriteHeader(http.StatusOK)
-		case r.URL.Path == "/upload-session/1":
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"file": map[string]string{
-					"name":     "files/abc123",
-					"uri":      mockSrv.URL + "/v1beta/files/abc123",
-					"state":    "ACTIVE",
-					"mimeType": "audio/mpeg",
-				},
-			})
-		case strings.HasPrefix(r.URL.Path, "/v1beta/models/") && strings.HasSuffix(r.URL.Path, ":generateContent"):
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"candidates": []map[string]any{
-					{
-						"content": map[string]any{
-							"parts": []map[string]string{
-								{"text": `{"ads":[{"start_time":"00:12","end_time":"00:58.5","label":"BetterHelp ad","start_quote":"This episode is sponsored","end_quote":"visit betterhelp.com","confidence":0.94}]}`},
-							},
-						},
-					},
-				},
-			})
-		case r.Method == http.MethodDelete && r.URL.Path == "/v1beta/files/abc123":
-			deleted = true
-			w.WriteHeader(http.StatusOK)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer mockSrv.Close()
-
-	pod, _ := store.UpsertPodcast(context.Background(), db.Podcast{FeedURL: "https://example.com/g.xml", Title: "Gemini Pod"})
-	_, _ = store.UpsertEpisodes(context.Background(), pod.ID, []db.Episode{
-		{ID: "ep-gem", GUID: "g1", Title: "Ep Gemini", AudioURL: mockSrv.URL + "/ep.mp3", PublishedAt: db.NowUTC()},
-	})
-
-	svc := NewService(store, config.Config{
-		GeminiAPIURL: mockSrv.URL,
-		GeminiAPIKey: "test-gemini-key",
-		GeminiModel:  "gemini-2.5-flash",
-	})
-
-	segs, err := svc.AnalyzeEpisode(context.Background(), "ep-gem")
-	if err != nil {
-		t.Fatalf("AnalyzeEpisode (Gemini) failed: %v", err)
+	overshoot := CheckTranscriptSanity(
+		3600,
+		"cached_file",
+		[]db.TranscriptUtterance{{StartSec: 0, EndSec: 3720, Text: "too long"}},
+		nil,
+	)
+	if overshoot.Status != "suspicious" || len(overshoot.Warnings) == 0 {
+		t.Fatalf("expected suspicious on overshoot, got %+v", overshoot)
 	}
-	if len(segs) != 1 || segs[0].Label != "BetterHelp ad" || segs[0].StartSec != 12.0 {
-		t.Fatalf("unexpected gemini segments: %+v", segs)
-	}
-	if !deleted {
-		t.Fatalf("expected remote Gemini file to be deleted after analysis")
+
+	earlyEnd := CheckTranscriptSanity(
+		3600,
+		"cached_file",
+		[]db.TranscriptUtterance{{StartSec: 0, EndSec: 3200, Text: "cut off early"}},
+		nil,
+	)
+	if earlyEnd.Status != "suspicious" || len(earlyEnd.Warnings) == 0 {
+		t.Fatalf("expected suspicious on early end, got %+v", earlyEnd)
 	}
 }

@@ -438,6 +438,20 @@ export function App() {
     [client, selectedPodcastId],
   );
 
+  const handleRefreshEpisode = useCallback(
+    async (ep: Episode) => {
+      const targetPodId = ep.podcast_id || selectedPodcastId;
+      if (!targetPodId) return;
+      const eps = await client.listEpisodes(targetPodId);
+      setEpisodesById((prev) => {
+        const next = { ...prev };
+        for (const item of eps) next[item.id] = item;
+        return next;
+      });
+    },
+    [client, selectedPodcastId],
+  );
+
   const handleUpdatePrefs = useCallback((next: UserPrefs) => {
     setPrefs(next);
     savePrefs(next);
@@ -555,6 +569,7 @@ export function App() {
             <div className="mx-auto max-w-6xl">
               {selectedPodcast ? (
                 <PodcastDetailPage
+                  client={client}
                   podcast={selectedPodcast}
                   episodes={selectedEpisodes}
                   downloadedIds={downloadedIds}
@@ -607,10 +622,12 @@ export function App() {
                   onAddAdSegment={handleAddAdSegment}
                   onDeleteSegment={handleDeleteSegment}
                   onDetectAds={(ep, force) => void handleDetectAds(ep, force)}
+                  onRefreshEpisode={handleRefreshEpisode}
                   detectStatusByEp={detectStatusByEp}
                 />
               ) : tab === 'library' ? (
                 <LibraryPage
+                  client={client}
                   podcasts={podcasts}
                   podcastsById={podcastsById}
                   episodesById={episodesById}
@@ -629,9 +646,11 @@ export function App() {
                   onAddAdSegment={handleAddAdSegment}
                   onDeleteSegment={handleDeleteSegment}
                   onDetectAds={(ep, force) => void handleDetectAds(ep, force)}
+                  onRefreshEpisode={handleRefreshEpisode}
                 />
               ) : tab === 'queue' ? (
                 <QueuePage
+                  client={client}
                   queueIds={queueIds}
                   episodesById={episodesById}
                   podcastsById={podcastsById}
@@ -647,6 +666,7 @@ export function App() {
                   onAddAdSegment={handleAddAdSegment}
                   onDeleteSegment={handleDeleteSegment}
                   onDetectAds={(ep, force) => void handleDetectAds(ep, force)}
+                  onRefreshEpisode={handleRefreshEpisode}
                 />
               ) : tab === 'discover' ? (
                 <DiscoverPage

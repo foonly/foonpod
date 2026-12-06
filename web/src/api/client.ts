@@ -1,6 +1,9 @@
 import type {
+  AdDetectMode,
+  AdDetectionJob,
   AuthSession,
   Episode,
+  EpisodeAnalysisStatus,
   EpisodeSegment,
   Invite,
   PlaybackState,
@@ -223,17 +226,19 @@ export class FoonpodClient {
   async triggerAdDetect(
     episodeId: string,
     force = false,
-  ): Promise<{ job: { episode_id: string; status: string; error?: string; segments_found: number } }> {
+    mode: AdDetectMode = 'full',
+  ): Promise<{ job: AdDetectionJob }> {
+    const params = new URLSearchParams();
+    if (force) params.set('force', 'true');
+    if (mode !== 'full') params.set('mode', mode);
+    const qs = params.toString();
     return this.request(
-      `/api/v1/episodes/${encodeURIComponent(episodeId)}/detect-ads${force ? '?force=true' : ''}`,
+      `/api/v1/episodes/${encodeURIComponent(episodeId)}/detect-ads${qs ? `?${qs}` : ''}`,
       { method: 'POST' },
     );
   }
 
-  async getAdDetectStatus(episodeId: string): Promise<{
-    configured: boolean;
-    job: { episode_id: string; status: string; error?: string; segments_found: number } | null;
-  }> {
+  async getAdDetectStatus(episodeId: string): Promise<EpisodeAnalysisStatus> {
     return this.request(`/api/v1/episodes/${encodeURIComponent(episodeId)}/detect-ads`);
   }
 

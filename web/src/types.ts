@@ -119,3 +119,44 @@ export interface Invite {
   used_at?: string | null;
   created_at: string;
 }
+
+export type AdDetectMode = 'full' | 'transcribe' | 'classify';
+
+export interface AdDetectionJob {
+  episode_id: string;
+  mode: AdDetectMode | string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | string;
+  error?: string;
+  segments_found: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface TranscriptSummary {
+  exists: boolean;
+  source: string;
+  utterance_count: number;
+  end_sec: number;
+  created_at: string;
+}
+
+export interface TranscriptSanity {
+  status: 'ok' | 'suspicious' | 'unknown';
+  warnings: string[];
+  audio_duration_sec: number;
+  duration_source: 'cached_file' | 'rss' | 'unknown' | string;
+  transcript_end_sec: number;
+  utterance_count: number;
+}
+
+export interface EpisodeAnalysisStatus {
+  configured: boolean;
+  stt_configured: boolean;
+  llm_configured: boolean;
+  job: AdDetectionJob | null;
+  transcript: TranscriptSummary;
+  audio_cached: boolean;
+  audio_duration_sec: number;
+  duration_source: 'cached_file' | 'rss' | 'unknown' | string;
+  sanity: TranscriptSanity;
+}

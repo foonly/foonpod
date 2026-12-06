@@ -9,8 +9,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,11 @@ type downloadCall struct {
 	err  error
 }
 
+type durationMemo struct {
+	size        int64
+	durationSec float64
+}
+
 // Cache stores downloaded episode audio files on disk with a bounded size
 // and LRU eviction (tracked via file mtime). Concurrent requests for the same
 // episode are deduplicated so DAI feeds return identical bytes to both the
@@ -31,8 +38,13 @@ type Cache struct {
 	maxBytes int64
 	client   *http.Client
 
+	// OnCached is an optional hook invoked in a goroutine after a new audio file
+	// is committed to the cache (e.g. to probe and persist its true duration).
+	OnCached func(episodeID, path string)
+
 	mu       sync.Mutex
 	inflight map[string]*downloadCall
+	durCache map[string]durationMemo
 }
 
 // New initializes a bounded disk audio cache in dir. If maxBytes <= 0 or dir == "",
@@ -52,6 +64,7 @@ func New(dir string, maxBytes int64, client *http.Client) (*Cache, error) {
 		maxBytes: maxBytes,
 		client:   client,
 		inflight: make(map[string]*downloadCall),
+		durCache: make(map[string]durationMemo),
 	}
 	c.cleanupPartFiles()
 	c.mu.Lock()
@@ -78,7 +91,7 @@ func (c *Cache) Ensure(ctx context.Context, episodeID, audioURL string) (string,
 	if !exists {
 		call = &downloadCall{done: make(chan struct{})}
 		c.inflight[key] = call
-		go c.fetchAndStore(key, finalPath, audioURL, call)
+		go c.fetchAndStore(episodeID, key, finalPath, audioURL, call)
 	}
 	c.mu.Unlock()
 
@@ -88,6 +101,71 @@ func (c *Cache) Ensure(ctx context.Context, episodeID, audioURL string) (string,
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+}
+
+// PathIfCached returns the local file path if the episode is already cached on disk.
+func (c *Cache) PathIfCached(episodeID string) (string, bool) {
+	key := sanitizeKey(episodeID)
+	finalPath := filepath.Join(c.dir, key+".audio")
+	info, err := os.Stat(finalPath)
+	if err != nil || info.Size() == 0 {
+		return "", false
+	}
+	return finalPath, true
+}
+
+// CachedDurationSec returns the actual duration (in seconds) of a cached episode audio file
+// probed via ffprobe, memoized by file size so repeated calls are free.
+func (c *Cache) CachedDurationSec(ctx context.Context, episodeID string) (float64, bool) {
+	key := sanitizeKey(episodeID)
+	finalPath := filepath.Join(c.dir, key+".audio")
+	info, err := os.Stat(finalPath)
+	if err != nil || info.Size() == 0 {
+		return 0, false
+	}
+
+	c.mu.Lock()
+	if memo, ok := c.durCache[key]; ok && memo.size == info.Size() && memo.durationSec > 0 {
+		c.mu.Unlock()
+		return memo.durationSec, true
+	}
+	c.mu.Unlock()
+
+	dur, err := ProbeDurationSec(ctx, finalPath)
+	if err != nil || dur <= 0 {
+		return 0, false
+	}
+
+	c.mu.Lock()
+	c.durCache[key] = durationMemo{size: info.Size(), durationSec: dur}
+	c.mu.Unlock()
+	return dur, true
+}
+
+// ProbeDurationSec reads the true media duration of a local audio file using ffprobe.
+func ProbeDurationSec(ctx context.Context, filePath string) (float64, error) {
+	ffprobePath, err := exec.LookPath("ffprobe")
+	if err != nil {
+		return 0, err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(
+		probeCtx,
+		ffprobePath,
+		"-v", "error",
+		"-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1:nokey=1",
+		filePath,
+	).Output()
+	if err != nil {
+		return 0, err
+	}
+	val, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil || val <= 0 {
+		return 0, fmt.Errorf("invalid duration output: %q", string(out))
+	}
+	return val, nil
 }
 
 // Stats returns the current number of cached audio files and their total byte size.
@@ -112,7 +190,7 @@ func (c *Cache) Stats() (int, int64) {
 	return count, total
 }
 
-func (c *Cache) fetchAndStore(key, finalPath, audioURL string, call *downloadCall) {
+func (c *Cache) fetchAndStore(episodeID, key, finalPath, audioURL string, call *downloadCall) {
 	defer func() {
 		c.mu.Lock()
 		delete(c.inflight, key)
@@ -174,10 +252,15 @@ func (c *Cache) fetchAndStore(key, finalPath, audioURL string, call *downloadCal
 	}
 	now := time.Now()
 	_ = os.Chtimes(finalPath, now, now)
+	delete(c.durCache, key)
 	c.evictLocked(key + ".audio")
+	onCached := c.OnCached
 	c.mu.Unlock()
 
 	call.path = finalPath
+	if onCached != nil {
+		go onCached(episodeID, finalPath)
+	}
 }
 
 type cachedEntry struct {

@@ -16,9 +16,6 @@ import (
 type Service struct {
 	Store          *db.Store
 	AudioCache     *audiocache.Cache
-	GeminiAPIURL   string
-	GeminiAPIKey   string
-	GeminiModel    string
 	STTAPIURL      string
 	STTAPIKey      string
 	STTModel       string
@@ -36,9 +33,6 @@ type Service struct {
 func NewService(store *db.Store, cfg config.Config) *Service {
 	return &Service{
 		Store:          store,
-		GeminiAPIURL:   cfg.GeminiAPIURL,
-		GeminiAPIKey:   cfg.GeminiAPIKey,
-		GeminiModel:    cfg.GeminiModel,
 		STTAPIURL:      cfg.STTAPIURL,
 		STTAPIKey:      cfg.STTAPIKey,
 		STTModel:       cfg.STTModel,
@@ -53,15 +47,30 @@ func NewService(store *db.Store, cfg config.Config) *Service {
 	}
 }
 
+func (s *Service) HasSTT() bool {
+	return s.STTAPIKey != ""
+}
+
+func (s *Service) HasLLM() bool {
+	return s.LLMAPIKey != ""
+}
+
 func (s *Service) IsConfigured() bool {
-	return s.GeminiAPIKey != "" || s.LLMAPIKey != ""
+	return s.LLMAPIKey != "" || s.STTAPIKey != ""
 }
 
 func (s *Service) Enqueue(ctx context.Context, episodeID string, force bool) (db.AdDetectionJob, error) {
+	return s.EnqueueMode(ctx, episodeID, "full", force)
+}
+
+func (s *Service) EnqueueMode(ctx context.Context, episodeID, mode string, force bool) (db.AdDetectionJob, error) {
 	if !s.IsConfigured() {
-		return db.AdDetectionJob{}, errors.New("ad detection API keys are not configured (set FOONPOD_GEMINI_API_KEY or FOONPOD_STT_API_KEY)")
+		return db.AdDetectionJob{}, errors.New("ad detection API keys are not configured (set FOONPOD_STT_API_KEY / FOONPOD_LLM_API_KEY)")
 	}
-	job, err := s.Store.EnqueueAdJob(ctx, episodeID, force)
+	if mode == "" {
+		mode = "full"
+	}
+	job, err := s.Store.EnqueueAdJob(ctx, episodeID, mode, force)
 	if err != nil {
 		return job, err
 	}
@@ -74,14 +83,10 @@ func (s *Service) Enqueue(ctx context.Context, episodeID string, force bool) (db
 
 func (s *Service) StartWorker(ctx context.Context) {
 	if !s.IsConfigured() {
-		log.Println("addetect: disabled (FOONPOD_GEMINI_API_KEY / FOONPOD_STT_API_KEY not set)")
+		log.Println("addetect: disabled (FOONPOD_STT_API_KEY / FOONPOD_LLM_API_KEY not set)")
 		return
 	}
-	if s.GeminiAPIKey != "" {
-		log.Printf("addetect: worker started (provider=gemini, model=%s, auto_queue=%v)", s.GeminiModel, s.AutoQueue)
-	} else {
-		log.Printf("addetect: worker started (stt=%s, llm=%s, auto_queue=%v)", s.STTModel, s.LLMModel, s.AutoQueue)
-	}
+	log.Printf("addetect: worker started (stt=%s, llm=%s, auto_queue=%v)", s.STTModel, s.LLMModel, s.AutoQueue)
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -111,33 +116,104 @@ func (s *Service) processNext(ctx context.Context) {
 			return
 		}
 
-		segments, err := s.AnalyzeEpisode(ctx, job.EpisodeID)
-		if err != nil {
-			log.Printf("addetect: episode %s failed: %v", job.EpisodeID, err)
-			_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "failed", err.Error(), 0)
-			continue
-		}
+		switch job.Mode {
+		case "transcribe":
+			if _, err := s.TranscribeAndSaveEpisode(ctx, job.EpisodeID); err != nil {
+				log.Printf("addetect: transcribe %s failed: %v", job.EpisodeID, err)
+				_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "failed", err.Error(), 0)
+				continue
+			}
+			segs, _ := s.Store.ListSegments(ctx, job.EpisodeID)
+			_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "completed", "", len(segs))
+			log.Printf("addetect: episode %s transcription complete", job.EpisodeID)
 
-		if err := s.Store.ReplaceAutoSegments(ctx, job.EpisodeID, segments); err != nil {
-			log.Printf("addetect: save segments for %s failed: %v", job.EpisodeID, err)
-			_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "failed", err.Error(), 0)
-			continue
-		}
+		case "classify":
+			segments, err := s.ClassifySavedEpisode(ctx, job.EpisodeID)
+			if err != nil {
+				log.Printf("addetect: classify %s failed: %v", job.EpisodeID, err)
+				_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "failed", err.Error(), 0)
+				continue
+			}
+			if err := s.Store.ReplaceAutoSegments(ctx, job.EpisodeID, segments); err != nil {
+				log.Printf("addetect: save segments for %s failed: %v", job.EpisodeID, err)
+				_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "failed", err.Error(), 0)
+				continue
+			}
+			_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "completed", "", len(segments))
+			log.Printf("addetect: episode %s classify complete (%d ad segments found)", job.EpisodeID, len(segments))
 
-		_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "completed", "", len(segments))
-		log.Printf("addetect: episode %s complete (%d ad segments found)", job.EpisodeID, len(segments))
+		default: // "full"
+			segments, err := s.AnalyzeEpisode(ctx, job.EpisodeID)
+			if err != nil {
+				log.Printf("addetect: episode %s failed: %v", job.EpisodeID, err)
+				_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "failed", err.Error(), 0)
+				continue
+			}
+			if err := s.Store.ReplaceAutoSegments(ctx, job.EpisodeID, segments); err != nil {
+				log.Printf("addetect: save segments for %s failed: %v", job.EpisodeID, err)
+				_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "failed", err.Error(), 0)
+				continue
+			}
+			_ = s.Store.FinishAdJob(ctx, job.EpisodeID, "completed", "", len(segments))
+			log.Printf("addetect: episode %s complete (%d ad segments found)", job.EpisodeID, len(segments))
+		}
 	}
+}
+
+// TranscribeAndSaveEpisode force-transcribes the episode audio via Whisper (using the
+// cached audio file when available), updates episodes.duration_sec from the file, and saves
+// the transcript without modifying existing ad segments.
+func (s *Service) TranscribeAndSaveEpisode(ctx context.Context, episodeID string) ([]Utterance, error) {
+	ep, err := s.Store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	utts, err := s.TranscribeAudio(ctx, ep.ID, ep.AudioURL)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.saveUtterances(ctx, ep.ID, "whisper", utts); err != nil {
+		return nil, err
+	}
+	return utts, nil
+}
+
+// ClassifySavedEpisode runs LLM ad detection on the episode's already-saved transcript.
+func (s *Service) ClassifySavedEpisode(ctx context.Context, episodeID string) ([]db.EpisodeSegment, error) {
+	ep, err := s.Store.GetEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := s.Store.GetTranscript(ctx, ep.ID)
+	if err != nil || len(existing.Utterances) == 0 {
+		return nil, errors.New("no saved transcript found for this episode; run transcription first")
+	}
+	utterances := make([]Utterance, 0, len(existing.Utterances))
+	for _, u := range existing.Utterances {
+		utterances = append(utterances, Utterance{StartSec: u.StartSec, EndSec: u.EndSec, Text: u.Text})
+	}
+	return s.ClassifyAds(ctx, ep.Title, utterances)
+}
+
+func (s *Service) saveUtterances(ctx context.Context, episodeID, source string, utterances []Utterance) error {
+	if len(utterances) == 0 || source == "" {
+		return nil
+	}
+	dbUtts := make([]db.TranscriptUtterance, 0, len(utterances))
+	for _, u := range utterances {
+		dbUtts = append(dbUtts, db.TranscriptUtterance{
+			StartSec: u.StartSec,
+			EndSec:   u.EndSec,
+			Text:     u.Text,
+		})
+	}
+	return s.Store.SaveTranscript(ctx, episodeID, source, dbUtts)
 }
 
 func (s *Service) AnalyzeEpisode(ctx context.Context, episodeID string) ([]db.EpisodeSegment, error) {
 	ep, err := s.Store.GetEpisode(ctx, episodeID)
 	if err != nil {
 		return nil, err
-	}
-
-	// Native Gemini direct audio analysis (single-step, hears jingles & voice transitions)
-	if s.GeminiAPIKey != "" {
-		return s.AnalyzeAudioWithGemini(ctx, ep)
 	}
 
 	var utterances []Utterance
@@ -175,17 +251,7 @@ func (s *Service) AnalyzeEpisode(ctx context.Context, episodeID string) ([]db.Ep
 	}
 
 	// Persist transcript for Web subtitles & future re-detection
-	if len(utterances) > 0 && transcriptSource != "" {
-		dbUtts := make([]db.TranscriptUtterance, 0, len(utterances))
-		for _, u := range utterances {
-			dbUtts = append(dbUtts, db.TranscriptUtterance{
-				StartSec: u.StartSec,
-				EndSec:   u.EndSec,
-				Text:     u.Text,
-			})
-		}
-		_ = s.Store.SaveTranscript(ctx, ep.ID, transcriptSource, dbUtts)
-	}
+	_ = s.saveUtterances(ctx, ep.ID, transcriptSource, utterances)
 
 	// Stage 2: Classify ad boundaries with LLM
 	return s.ClassifyAds(ctx, ep.Title, utterances)

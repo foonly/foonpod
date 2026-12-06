@@ -37,7 +37,7 @@ func main() {
 	cfg := config.Load()
 	svc := addetect.NewService(nil, cfg)
 	if !svc.IsConfigured() {
-		log.Fatal("set FOONPOD_STT_API_KEY (Groq/OpenAI) or FOONPOD_GEMINI_API_KEY in the environment")
+		log.Fatal("set FOONPOD_STT_API_KEY (Groq/OpenAI) and/or FOONPOD_LLM_API_KEY in the environment")
 	}
 
 	ctx := context.Background()
@@ -56,9 +56,6 @@ func main() {
 		}
 		log.Printf("Loaded %d utterances from %s; classifying with LLM (%s)...", len(utts), *fromTranscript, svc.LLMModel)
 		segs, err = svc.ClassifyAds(ctx, ep.Title, utts)
-	} else if svc.GeminiAPIKey != "" {
-		log.Printf("Using Gemini native audio (%s)...", svc.GeminiModel)
-		segs, err = svc.AnalyzeAudioWithGemini(ctx, ep)
 	} else {
 		log.Printf("Using Whisper STT (%s) + LLM (%s)...", svc.STTModel, svc.LLMModel)
 		utts, tErr := svc.TranscribeAudio(ctx, "", ep.AudioURL)

@@ -1,4 +1,5 @@
 import { Clock, Plus, Radio, RefreshCw } from 'lucide-react';
+import type { FoonpodClient } from '../api/client';
 import type { Episode, Podcast } from '../types';
 import { matchesPodcastFilter } from '../utils/episodeFilter';
 import { EpisodeRow } from '../components/EpisodeRow';
@@ -6,6 +7,7 @@ import { EpisodeRow } from '../components/EpisodeRow';
 const RECENT_EPISODES_LIMIT = 8;
 
 export function LibraryPage({
+  client,
   podcasts,
   podcastsById,
   episodesById,
@@ -24,7 +26,9 @@ export function LibraryPage({
   onAddAdSegment,
   onDeleteSegment,
   onDetectAds,
+  onRefreshEpisode,
 }: {
+  client: FoonpodClient;
   podcasts: Podcast[];
   podcastsById: Record<string, Podcast>;
   episodesById: Record<string, Episode>;
@@ -49,6 +53,7 @@ export function LibraryPage({
   ) => Promise<void>;
   onDeleteSegment: (epId: string, segmentId: string) => Promise<void>;
   onDetectAds: (ep: Episode, force?: boolean) => void;
+  onRefreshEpisode: (ep: Episode) => Promise<void>;
 }) {
   const queueSet = new Set(queueIds);
   const recentEpisodes = Object.values(episodesById)
@@ -157,6 +162,7 @@ export function LibraryPage({
             {recentEpisodes.map((ep) => (
               <EpisodeRow
                 key={ep.id}
+                client={client}
                 episode={ep}
                 podcast={podcastsById[ep.podcast_id] ?? null}
                 showPodcastInfo
@@ -172,6 +178,7 @@ export function LibraryPage({
                 onAddAdSegment={onAddAdSegment}
                 onDeleteSegment={onDeleteSegment}
                 onDetectAds={onDetectAds}
+                onRefreshEpisode={onRefreshEpisode}
               />
             ))}
           </div>

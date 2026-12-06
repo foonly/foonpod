@@ -80,6 +80,7 @@ type EpisodeSegment struct {
 
 type AdDetectionJob struct {
 	EpisodeID     string `json:"episode_id"`
+	Mode          string `json:"mode"`
 	Status        string `json:"status"`
 	Error         string `json:"error,omitempty"`
 	SegmentsFound int    `json:"segments_found"`

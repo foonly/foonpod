@@ -19,10 +19,7 @@ type Config struct {
 	AdminUser         string
 	AdminPassword     string
 
-	// Ad detection (Gemini native audio OR OpenAI-compatible Cloud STT + LLM)
-	GeminiAPIURL      string
-	GeminiAPIKey      string
-	GeminiModel       string
+	// Ad detection (OpenAI/Groq-compatible Cloud STT + LLM)
 	STTAPIURL         string
 	STTAPIKey         string
 	STTModel          string
@@ -44,9 +41,6 @@ func Load() Config {
 		CORSOrigins:       envOr("FOONPOD_CORS_ORIGINS", "*"),
 		AdminUser:         os.Getenv("FOONPOD_ADMIN_USER"),
 		AdminPassword:     os.Getenv("FOONPOD_ADMIN_PASSWORD"),
-		GeminiAPIURL:      envOr("FOONPOD_GEMINI_API_URL", "https://generativelanguage.googleapis.com"),
-		GeminiAPIKey:      os.Getenv("FOONPOD_GEMINI_API_KEY"),
-		GeminiModel:       envOr("FOONPOD_GEMINI_MODEL", "gemini-2.5-flash"),
 		STTAPIURL:         envOr("FOONPOD_STT_API_URL", "https://api.groq.com/openai/v1/audio/transcriptions"),
 		STTAPIKey:         os.Getenv("FOONPOD_STT_API_KEY"),
 		STTModel:          envOr("FOONPOD_STT_MODEL", "whisper-large-v3-turbo"),

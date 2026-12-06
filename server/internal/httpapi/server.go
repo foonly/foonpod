@@ -582,8 +582,29 @@ func (s *Server) handleTriggerAdDetect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	mode := r.URL.Query().Get("mode")
+	if mode == "" {
+		mode = "full"
+	}
+	switch mode {
+	case "transcribe":
+		if !s.AdDetect.HasSTT() {
+			writeError(w, http.StatusServiceUnavailable, "transcription STT is not configured (set FOONPOD_STT_API_KEY)")
+			return
+		}
+	case "classify":
+		if !s.AdDetect.HasLLM() {
+			writeError(w, http.StatusServiceUnavailable, "ad classification LLM is not configured (set FOONPOD_LLM_API_KEY)")
+			return
+		}
+	case "full":
+		// ok
+	default:
+		writeError(w, http.StatusBadRequest, "invalid mode (expected transcribe, classify, or full)")
+		return
+	}
 	force := r.URL.Query().Get("force") == "true"
-	job, err := s.AdDetect.Enqueue(r.Context(), epID, force)
+	job, err := s.AdDetect.EnqueueMode(r.Context(), epID, mode, force)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -593,21 +614,80 @@ func (s *Server) handleTriggerAdDetect(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetAdDetectStatus(w http.ResponseWriter, r *http.Request) {
 	epID := chi.URLParam(r, "id")
-	job, err := s.Store.GetAdJob(r.Context(), epID)
-	if errors.Is(err, db.ErrNotFound) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"configured": s.AdDetect != nil && s.AdDetect.IsConfigured(),
-			"job":        nil,
-		})
-		return
-	}
+	ep, err := s.Store.GetEpisode(r.Context(), epID)
 	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "episode not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	var jobPtr *db.AdDetectionJob
+	if job, err := s.Store.GetAdJob(r.Context(), epID); err == nil {
+		jobPtr = &job
+	}
+
+	// Prefer true duration probed from the cached audio file over RSS metadata
+	audioCached := false
+	audioDurSec := float64(ep.DurationSec)
+	durationSource := "unknown"
+	if audioDurSec > 0 {
+		durationSource = "rss"
+	}
+	if s.AudioCache != nil {
+		if _, ok := s.AudioCache.PathIfCached(epID); ok {
+			audioCached = true
+			if probed, ok := s.AudioCache.CachedDurationSec(r.Context(), epID); ok && probed > 0 {
+				audioDurSec = probed
+				durationSource = "cached_file"
+				epDur := float64(ep.DurationSec)
+				if probed-epDur > 1.0 || epDur-probed > 1.0 {
+					_ = s.Store.UpdateEpisodeDuration(r.Context(), epID, probed)
+				}
+			}
+		}
+	}
+
+	var utterances []db.TranscriptUtterance
+	transcriptSummary := map[string]any{
+		"exists":          false,
+		"source":          "",
+		"utterance_count": 0,
+		"end_sec":         0.0,
+		"created_at":      "",
+	}
+	if tr, err := s.Store.GetTranscript(r.Context(), epID); err == nil && len(tr.Utterances) > 0 {
+		utterances = tr.Utterances
+		var maxEnd float64
+		for _, u := range tr.Utterances {
+			if u.EndSec > maxEnd {
+				maxEnd = u.EndSec
+			}
+		}
+		transcriptSummary = map[string]any{
+			"exists":          true,
+			"source":          tr.Source,
+			"utterance_count": len(tr.Utterances),
+			"end_sec":         maxEnd,
+			"created_at":      tr.CreatedAt,
+		}
+	}
+
+	segs, _ := s.Store.ListSegments(r.Context(), epID)
+	sanity := addetect.CheckTranscriptSanity(audioDurSec, durationSource, utterances, segs)
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"configured": s.AdDetect != nil && s.AdDetect.IsConfigured(),
-		"job":        job,
+		"configured":         s.AdDetect != nil && s.AdDetect.IsConfigured(),
+		"stt_configured":     s.AdDetect != nil && s.AdDetect.HasSTT(),
+		"llm_configured":     s.AdDetect != nil && s.AdDetect.HasLLM(),
+		"job":                jobPtr,
+		"transcript":         transcriptSummary,
+		"audio_cached":       audioCached,
+		"audio_duration_sec": audioDurSec,
+		"duration_source":    durationSource,
+		"sanity":             sanity,
 	})
 }
 

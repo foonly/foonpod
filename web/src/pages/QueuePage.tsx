@@ -1,9 +1,11 @@
 import { Clock, ListMusic } from 'lucide-react';
+import type { FoonpodClient } from '../api/client';
 import type { Episode, Podcast } from '../types';
 import { EpisodeRow } from '../components/EpisodeRow';
 import { usePlayer } from '../player/PlayerContext';
 
 export function QueuePage({
+  client,
   queueIds,
   episodesById,
   podcastsById,
@@ -19,7 +21,9 @@ export function QueuePage({
   onAddAdSegment,
   onDeleteSegment,
   onDetectAds,
+  onRefreshEpisode,
 }: {
+  client: FoonpodClient;
   queueIds: string[];
   episodesById: Record<string, Episode>;
   podcastsById: Record<string, Podcast>;
@@ -41,6 +45,7 @@ export function QueuePage({
   ) => Promise<void>;
   onDeleteSegment: (epId: string, segmentId: string) => Promise<void>;
   onDetectAds: (ep: Episode, force?: boolean) => void;
+  onRefreshEpisode: (ep: Episode) => Promise<void>;
 }) {
   const { currentEpisode } = usePlayer();
 
@@ -108,6 +113,7 @@ export function QueuePage({
             {queueItems.map((ep, idx) => (
               <EpisodeRow
                 key={ep.id}
+                client={client}
                 episode={ep}
                 podcast={podcastsById[ep.podcast_id] ?? null}
                 showPodcastInfo
@@ -129,6 +135,7 @@ export function QueuePage({
                 onAddAdSegment={onAddAdSegment}
                 onDeleteSegment={onDeleteSegment}
                 onDetectAds={onDetectAds}
+                onRefreshEpisode={onRefreshEpisode}
               />
             ))}
           </div>
@@ -158,6 +165,7 @@ export function QueuePage({
             {inProgressItems.map((ep) => (
               <EpisodeRow
                 key={ep.id}
+                client={client}
                 episode={ep}
                 podcast={podcastsById[ep.podcast_id] ?? null}
                 showPodcastInfo
@@ -173,6 +181,7 @@ export function QueuePage({
                 onAddAdSegment={onAddAdSegment}
                 onDeleteSegment={onDeleteSegment}
                 onDetectAds={onDetectAds}
+                onRefreshEpisode={onRefreshEpisode}
               />
             ))}
           </div>

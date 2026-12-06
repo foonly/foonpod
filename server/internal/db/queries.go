@@ -736,38 +736,43 @@ func (s *Store) ReplaceAutoSegments(ctx context.Context, episodeID string, segme
 	return tx.Commit()
 }
 
-func (s *Store) EnqueueAdJob(ctx context.Context, episodeID string, force bool) (AdDetectionJob, error) {
+func (s *Store) EnqueueAdJob(ctx context.Context, episodeID, mode string, force bool) (AdDetectionJob, error) {
+	if mode == "" {
+		mode = "full"
+	}
 	now := NowUTC()
 	existing, err := s.GetAdJob(ctx, episodeID)
 	if err == nil && !force {
-		if existing.Status == "pending" || existing.Status == "running" || existing.Status == "completed" {
+		if existing.Status == "pending" || existing.Status == "running" || (existing.Status == "completed" && existing.Mode == mode) {
 			return existing, nil
 		}
 	}
 	job := AdDetectionJob{
 		EpisodeID: episodeID,
+		Mode:      mode,
 		Status:    "pending",
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
 	_, err = s.DB.ExecContext(ctx, `
-		INSERT INTO ad_detection_jobs (episode_id, status, error, segments_found, created_at, updated_at)
-		VALUES (?, 'pending', '', 0, ?, ?)
+		INSERT INTO ad_detection_jobs (episode_id, mode, status, error, segments_found, created_at, updated_at)
+		VALUES (?, ?, 'pending', '', 0, ?, ?)
 		ON CONFLICT(episode_id) DO UPDATE SET
+			mode = excluded.mode,
 			status = 'pending',
 			error = '',
 			segments_found = 0,
 			updated_at = excluded.updated_at
-	`, episodeID, now, now)
+	`, episodeID, mode, now, now)
 	return job, err
 }
 
 func (s *Store) GetAdJob(ctx context.Context, episodeID string) (AdDetectionJob, error) {
 	var j AdDetectionJob
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT episode_id, status, error, segments_found, created_at, updated_at
+		SELECT episode_id, mode, status, error, segments_found, created_at, updated_at
 		FROM ad_detection_jobs WHERE episode_id = ?
-	`, episodeID).Scan(&j.EpisodeID, &j.Status, &j.Error, &j.SegmentsFound, &j.CreatedAt, &j.UpdatedAt)
+	`, episodeID).Scan(&j.EpisodeID, &j.Mode, &j.Status, &j.Error, &j.SegmentsFound, &j.CreatedAt, &j.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, ErrNotFound
 	}
@@ -777,12 +782,12 @@ func (s *Store) GetAdJob(ctx context.Context, episodeID string) (AdDetectionJob,
 func (s *Store) ClaimNextAdJob(ctx context.Context) (AdDetectionJob, error) {
 	var j AdDetectionJob
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT episode_id, status, error, segments_found, created_at, updated_at
+		SELECT episode_id, mode, status, error, segments_found, created_at, updated_at
 		FROM ad_detection_jobs
 		WHERE status = 'pending'
 		ORDER BY created_at ASC
 		LIMIT 1
-	`).Scan(&j.EpisodeID, &j.Status, &j.Error, &j.SegmentsFound, &j.CreatedAt, &j.UpdatedAt)
+	`).Scan(&j.EpisodeID, &j.Mode, &j.Status, &j.Error, &j.SegmentsFound, &j.CreatedAt, &j.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, ErrNotFound
 	}
@@ -842,6 +847,15 @@ func (s *Store) GetTranscript(ctx context.Context, episodeID string) (EpisodeTra
 		return t, err
 	}
 	return t, nil
+}
+
+func (s *Store) UpdateEpisodeDuration(ctx context.Context, episodeID string, durationSec float64) error {
+	rounded := int(durationSec + 0.5)
+	if rounded <= 0 {
+		return nil
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE episodes SET duration_sec = ? WHERE id = ?`, rounded, episodeID)
+	return err
 }
 
 func (s *Store) IsAdminUser(ctx context.Context, userID string) (bool, error) {

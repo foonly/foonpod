@@ -41,6 +41,11 @@ func main() {
 		log.Fatalf("failed to initialize audio cache: %v", err)
 	}
 	if audioCache != nil {
+		audioCache.OnCached = func(epID, path string) {
+			if dur, err := audiocache.ProbeDurationSec(context.Background(), path); err == nil && dur > 0 {
+				_ = store.UpdateEpisodeDuration(context.Background(), epID, dur)
+			}
+		}
 		count, totalBytes := audioCache.Stats()
 		log.Printf("audiocache: enabled (dir=%s, max=%d MB, cached=%d files / %.1f MB)",
 			cfg.AudioCacheDir, cfg.AudioCacheMaxMB, count, float64(totalBytes)/(1024*1024))
