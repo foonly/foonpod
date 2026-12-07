@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 (2026-12-07)
+
+#### Features
+
+- add dark and light mode support for web and Android (5d9a00a)
+
 ## 1.0.0 (2026-12-07)
 
 #### Features
