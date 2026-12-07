@@ -3,3 +3,4 @@ changelog = true
 changelog-file = "CHANGELOG.md"
 changelog-format = "markdown"
 version-sync = ["web/package.json", "README.md"]
+push = true
