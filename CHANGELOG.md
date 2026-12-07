@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0 (2026-12-07)
+
+#### Features
+
+- warn Android client when server is on a newer major version (2f9e98d)
+- add optional chime sound when auto-skipping ads (5b1d799)
+
+#### Maintenance
+
+- set foonver push to true (e3ef35b)
+- agents file (2021f04)
+
+### v1.1.1 (2026-12-07)
+
 ## 1.1.0 (2026-12-07)
 
 #### Features
