@@ -48,6 +48,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     private val adSkipper = AdSegmentSkipper()
     private var remoteStateObserverJob: Job? = null
     private var lastLocalUpdatedAt: String = ""
+    private var isApplyingRemoteSeek: Boolean = false
     private var activeEpisodeId: String? = null
     private var activePositionMs: Long = 0L
     private var activeDurationMs: Long = 0L
@@ -85,6 +86,19 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                     persistCurrentPosition(played = true, triggerSync = true)
                 }
                 pushWidgetUpdate()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && !isApplyingRemoteSeek) {
+                    val posMs = newPosition.positionMs.coerceAtLeast(0L)
+                    activePositionMs = posMs
+                    persistCurrentPosition(played = false, triggerSync = true)
+                    pushWidgetUpdate()
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -216,8 +230,13 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaLibrarySession
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        persistCurrentPositionDetached(played = false)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
-        persistCurrentPosition(played = false, triggerSync = true)
+        persistCurrentPositionDetached(played = false)
         pushWidgetUpdate(forcePlaying = false)
         mediaLibrarySession?.release()
         mediaLibrarySession = null
@@ -277,14 +296,15 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                     }
                 }
 
-                // Update widget every 5s and persist progress every 15s while playing
+                // Update widget every 5s, persist to Room every 15s, and push to server every 30s while playing
                 ticks++
                 if (ticks % 10 == 0) {
                     pushWidgetUpdate()
                 }
-                if (ticks >= 30) {
-                    ticks = 0
-                    persistCurrentPosition(played = false, triggerSync = false)
+                if (ticks % 30 == 0) {
+                    val shouldPush = (ticks % 60 == 0)
+                    if (ticks >= 60) ticks = 0
+                    persistCurrentPosition(played = false, triggerSync = shouldPush)
                 }
             }
         }
@@ -298,6 +318,10 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
         lastLocalUpdatedAt = ""
         if (episodeId == null) return
         remoteStateObserverJob = serviceScope.launch {
+            val initial = repository.dao.getPlaybackState(episodeId)
+            if (initial != null && lastLocalUpdatedAt.isEmpty()) {
+                lastLocalUpdatedAt = initial.updatedAt
+            }
             repository.dao.observePlaybackState(episodeId).collect { state ->
                 if (state == null || player.isPlaying) return@collect
                 if (currentEpisodeId() != episodeId) return@collect
@@ -307,7 +331,13 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                     lastLocalUpdatedAt = state.updatedAt
                     val targetMs = if (state.played) 0L else (state.positionSec * 1000.0).toLong()
                     if (abs(player.currentPosition - targetMs) > 1500L) {
-                        player.seekTo(targetMs)
+                        isApplyingRemoteSeek = true
+                        try {
+                            player.seekTo(targetMs)
+                            activePositionMs = targetMs
+                        } finally {
+                            isApplyingRemoteSeek = false
+                        }
                         pushWidgetUpdate()
                     }
                 }
@@ -317,18 +347,37 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
 
     private fun persistCurrentPosition(played: Boolean, triggerSync: Boolean) {
         val epId = currentEpisodeId() ?: return
-        val durMs = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+        val durMs = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: activeDurationMs
         val posMs = if (played && durMs > 0) durMs else player.currentPosition.coerceAtLeast(0L)
-        lastLocalUpdatedAt = Instant.now().toString()
+        val now = Instant.now().toString()
+        lastLocalUpdatedAt = now
         serviceScope.launch {
             repository.savePlaybackProgress(
                 episodeId = epId,
                 positionSec = posMs / 1000.0,
                 durationSec = durMs / 1000.0,
                 played = played,
-                triggerSync = triggerSync
+                triggerSync = triggerSync,
+                updatedAt = now
             )
         }
+    }
+
+    private fun persistCurrentPositionDetached(played: Boolean) {
+        val currentEpId = currentEpisodeId()
+        val epId = currentEpId ?: activeEpisodeId ?: return
+        val durMs = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: activeDurationMs
+        val rawPos = if (currentEpId != null) player.currentPosition.coerceAtLeast(0L) else activePositionMs
+        val posMs = if (played && durMs > 0) durMs else rawPos
+        val now = Instant.now().toString()
+        lastLocalUpdatedAt = now
+        repository.savePlaybackProgressDetached(
+            episodeId = epId,
+            positionSec = posMs / 1000.0,
+            durationSec = durMs / 1000.0,
+            played = played,
+            updatedAt = now
+        )
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {

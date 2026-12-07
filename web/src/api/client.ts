@@ -195,12 +195,17 @@ export class FoonpodClient {
     });
   }
 
-  async updateEpisodeState(episodeId: string, state: Omit<PlaybackState, 'episode_id'>) {
+  async updateEpisodeState(
+    episodeId: string,
+    state: Omit<PlaybackState, 'episode_id'>,
+    options?: { keepalive?: boolean },
+  ) {
     return this.request<{ applied: boolean; playback_state: PlaybackState }>(
       `/api/v1/episodes/${encodeURIComponent(episodeId)}/state`,
       {
         method: 'PUT',
         body: JSON.stringify(state),
+        keepalive: options?.keepalive,
       },
     );
   }

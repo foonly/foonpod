@@ -23,14 +23,15 @@ import {
   removeDownloadedAudio,
 } from './storage/audioCache';
 import {
-  clearPendingPlayback,
-  clearPendingQueue,
+  clearPendingPlaybackMatching,
+  clearPendingQueueIfMatching,
   loadPendingPlayback,
   loadPendingQueue,
   loadPrefs,
   loadSession,
   loadSyncCursor,
   queuePendingPlayback,
+  removePendingPlaybackIfMatching,
   savePendingQueue,
   savePrefs,
   saveSession,
@@ -134,9 +135,12 @@ export function App() {
     void listDownloadedAudioSizes().then(setDownloadedSizes);
   }, []);
 
+  const syncInFlightRef = useRef(false);
+
   const syncWithServer = useCallback(
     async (fullRefresh = false) => {
-      if (!session) return;
+      if (!session || syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
       setSyncing(true);
       try {
         const pendingPlayback = Object.values(loadPendingPlayback());
@@ -149,17 +153,21 @@ export function App() {
           queue_update: pendingQueue,
         });
 
-        clearPendingPlayback();
-        clearPendingQueue();
+        clearPendingPlaybackMatching(pendingPlayback);
+        if (pendingQueue) {
+          clearPendingQueueIfMatching(pendingQueue.updated_at);
+        }
         saveSyncCursor(delta.server_time);
         setLastSyncedAt(delta.server_time);
-        setQueueIds(delta.queue ?? []);
+        if (!loadPendingQueue()) {
+          setQueueIds(delta.queue ?? []);
+        }
 
         // Refresh full subscribed list for accurate unplayed counts
         const list = await client.listPodcasts();
         setPodcasts(list);
 
-        // Merge episodes, playback states, and segments
+        // Merge episodes, playback states, and segments (respecting LWW against newer local state)
         setEpisodesById((prev) => {
           const next = { ...prev };
           for (const ep of delta.episodes ?? []) {
@@ -172,7 +180,12 @@ export function App() {
           }
           for (const ps of delta.playback_states ?? []) {
             if (next[ps.episode_id]) {
-              next[ps.episode_id] = { ...next[ps.episode_id], playback_state: ps };
+              const existingPs = next[ps.episode_id].playback_state;
+              const existingMs = existingPs?.updated_at ? Date.parse(existingPs.updated_at) : 0;
+              const remoteMs = ps.updated_at ? Date.parse(ps.updated_at) : 0;
+              if (!existingPs || !Number.isFinite(existingMs) || remoteMs >= existingMs) {
+                next[ps.episode_id] = { ...next[ps.episode_id], playback_state: ps };
+              }
             }
           }
           for (const seg of delta.segments ?? []) {
@@ -191,13 +204,14 @@ export function App() {
           handleSignOut();
         }
       } finally {
+        syncInFlightRef.current = false;
         setSyncing(false);
       }
     },
     [client, handleSignOut, session],
   );
 
-  // Initial sync + periodic background sync + window focus sync
+  // Initial sync + periodic background sync + window focus / visibility sync
   useEffect(() => {
     if (!session) return;
     if (window.location.hash.startsWith('#/invite/')) {
@@ -210,10 +224,17 @@ export function App() {
     void syncWithServer(true);
     const interval = window.setInterval(() => void syncWithServer(false), 60_000);
     const onFocus = () => void syncWithServer(false);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncWithServer(false);
+      }
+    };
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [session, syncWithServer]);
 
@@ -283,7 +304,17 @@ export function App() {
             played: state.played,
             updated_at: state.updated_at,
           })
-          .then(() => clearPendingPlayback())
+          .then((res) => {
+            removePendingPlaybackIfMatching(state.episode_id, state.updated_at);
+            if (!res.applied && res.playback_state) {
+              const serverPs = res.playback_state;
+              setEpisodesById((prev) => {
+                const ep = prev[serverPs.episode_id];
+                if (!ep) return prev;
+                return { ...prev, [serverPs.episode_id]: { ...ep, playback_state: serverPs } };
+              });
+            }
+          })
           .catch(() => {
             // Remains in offline outbox until next sync
           });

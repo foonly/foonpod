@@ -293,6 +293,9 @@ interface FoonpodDao {
     @Query("SELECT * FROM playback_states WHERE episodeId = :episodeId LIMIT 1")
     fun observePlaybackState(episodeId: String): Flow<PlaybackStateEntity?>
 
+    @Query("SELECT * FROM playback_states WHERE episodeId = :episodeId LIMIT 1")
+    suspend fun getPlaybackState(episodeId: String): PlaybackStateEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlaybackStates(states: List<PlaybackStateEntity>)
 
@@ -304,6 +307,9 @@ interface FoonpodDao {
 
     @Query("SELECT * FROM pending_playback")
     suspend fun getPendingPlayback(): List<PendingPlaybackEntity>
+
+    @Query("DELETE FROM pending_playback WHERE episodeId = :episodeId AND updatedAt = :updatedAt")
+    suspend fun deletePendingPlaybackIfMatching(episodeId: String, updatedAt: String)
 
     @Query("DELETE FROM pending_playback")
     suspend fun clearPendingPlayback()

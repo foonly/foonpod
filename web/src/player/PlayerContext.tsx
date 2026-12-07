@@ -56,6 +56,7 @@ export function PlayerProvider({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const lastReportedRef = useRef<number>(0);
+  const reportTickCountRef = useRef<number>(0);
   const lastStateUpdatedAtRef = useRef<string>('');
   const skippedIdsRef = useRef<Set<string>>(new Set());
 
@@ -324,11 +325,13 @@ export function PlayerProvider({
         }
       }
 
-      // Periodic progress sync every 15s
+      // Periodic progress sync: local outbox every 15s, direct server push every 30s
       const now = Date.now();
       if (now - lastReportedRef.current >= 15000) {
         lastReportedRef.current = now;
-        reportProgress(false, false);
+        reportTickCountRef.current += 1;
+        const immediate = reportTickCountRef.current % 2 === 0;
+        reportProgress(false, immediate);
       }
     };
 
@@ -348,6 +351,53 @@ export function PlayerProvider({
       }
     };
   }, [reportProgress]);
+
+  // Flush current playback position with keepalive when closing or hiding the tab
+  useEffect(() => {
+    const flushOnHide = () => {
+      const ep = episodeRef.current;
+      const audio = audioRef.current;
+      if (!ep || !audio || audio.paused) return;
+      const pos = Math.max(0, Math.round(audio.currentTime * 10) / 10);
+      const dur =
+        Number.isFinite(audio.duration) && audio.duration > 0
+          ? Math.round(audio.duration * 10) / 10
+          : ep.duration_sec;
+      const state: PlaybackState = {
+        episode_id: ep.id,
+        position_sec: pos,
+        duration_sec: Math.max(0, dur),
+        played: false,
+        updated_at: new Date().toISOString(),
+      };
+      lastStateUpdatedAtRef.current = state.updated_at;
+      queuePendingPlayback(state);
+      void client
+        .updateEpisodeState(
+          ep.id,
+          {
+            position_sec: state.position_sec,
+            duration_sec: state.duration_sec,
+            played: state.played,
+            updated_at: state.updated_at,
+          },
+          { keepalive: true },
+        )
+        .catch(() => {});
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnHide();
+      }
+    };
+    window.addEventListener('pagehide', flushOnHide);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushOnHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [client]);
 
   // Linux desktop / browser Media Session API integration (MPRIS / media keys)
   useEffect(() => {

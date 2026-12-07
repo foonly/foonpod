@@ -15,11 +15,18 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.foonly.foonpod.data.local.AppPrefs
 import dev.foonly.foonpod.data.local.PodcastEntity
+import dev.foonly.foonpod.data.local.SegmentEntity
 import dev.foonly.foonpod.playback.PlayerControllerBridge
 import dev.foonly.foonpod.ui.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -38,6 +45,14 @@ class MainActivity : ComponentActivity() {
                 val prefs by repository.prefs.prefsFlow.collectAsState(initial = AppPrefs())
                 val nowPlaying by playerBridge.state.collectAsState()
                 val podcasts by repository.dao.observeSubscribedPodcasts().collectAsState(initial = emptyList())
+                val currentEpId = nowPlaying.episodeId
+                val currentAdSegments by remember(currentEpId) {
+                    if (currentEpId != null) repository.dao.observeSegmentsForEpisode(currentEpId)
+                    else flowOf(emptyList<SegmentEntity>())
+                }.collectAsState(initial = emptyList())
+                val adSegmentsOnly = remember(currentAdSegments) {
+                    currentAdSegments.filter { it.kind == "ad" }
+                }
 
                 val scope = rememberCoroutineScope()
                 var currentTab by remember { mutableStateOf(0) }
@@ -61,11 +76,31 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(session?.token) {
-                    if (session != null) {
-                        syncing = true
-                        runCatching { repository.syncNow(full = false) }
-                        syncing = false
+                val lifecycleOwner = LocalLifecycleOwner.current
+
+                // Sync when returning to foreground so paused players pick up positions from other devices
+                DisposableEffect(lifecycleOwner, session?.token) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME && session != null) {
+                            scope.launch {
+                                syncing = true
+                                runCatching { repository.syncNow(full = false) }
+                                syncing = false
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
+                // Periodic sync every 60s while the app is open in the foreground
+                LaunchedEffect(lifecycleOwner, session?.token) {
+                    if (session == null) return@LaunchedEffect
+                    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) {
+                            delay(60_000L)
+                            runCatching { repository.syncNow(full = false) }
+                        }
                     }
                 }
 
@@ -84,6 +119,7 @@ class MainActivity : ComponentActivity() {
                                 Column {
                                     MiniPlayerBar(
                                         state = nowPlaying,
+                                        adSegments = adSegmentsOnly,
                                         onOpenSheet = { showPlayerSheet = true },
                                         onTogglePlay = { playerBridge.togglePlayPause() },
                                         onRewind15 = { playerBridge.rewind15() },

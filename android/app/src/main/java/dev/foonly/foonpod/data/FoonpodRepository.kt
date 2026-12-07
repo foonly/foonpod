@@ -6,6 +6,12 @@ import dev.foonly.foonpod.data.local.*
 import dev.foonly.foonpod.data.remote.*
 import dev.foonly.foonpod.work.DownloadWorker
 import dev.foonly.foonpod.work.SyncWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.time.Instant
 
@@ -16,6 +22,8 @@ class FoonpodRepository(
     val api: FoonpodApi
 ) {
     val dao: FoonpodDao = db.dao()
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
 
     suspend fun login(
         serverUrl: String,
@@ -51,7 +59,7 @@ class FoonpodRepository(
         prefs.clearSession()
     }
 
-    suspend fun syncNow(full: Boolean = false): Boolean {
+    suspend fun syncNow(full: Boolean = false): Boolean = syncMutex.withLock {
         val session = prefs.getSession() ?: return false
         val pendingPlayback = dao.getPendingPlayback().map {
             PlaybackStateDto(
@@ -117,17 +125,25 @@ class FoonpodRepository(
             )
         }
         if (delta.playbackStates.isNotEmpty()) {
-            dao.upsertPlaybackStates(
-                delta.playbackStates.map {
+            val statesToUpsert = delta.playbackStates.mapNotNull { remote ->
+                val local = dao.getPlaybackState(remote.episodeId)
+                val remoteInstant = runCatching { Instant.parse(remote.updatedAt) }.getOrNull()
+                val localInstant = local?.let { runCatching { Instant.parse(it.updatedAt) }.getOrNull() }
+                if (localInstant != null && remoteInstant != null && remoteInstant.isBefore(localInstant)) {
+                    null
+                } else {
                     PlaybackStateEntity(
-                        episodeId = it.episodeId,
-                        positionSec = it.positionSec,
-                        durationSec = it.durationSec,
-                        played = it.played,
-                        updatedAt = it.updatedAt
+                        episodeId = remote.episodeId,
+                        positionSec = remote.positionSec,
+                        durationSec = remote.durationSec,
+                        played = remote.played,
+                        updatedAt = remote.updatedAt
                     )
                 }
-            )
+            }
+            if (statesToUpsert.isNotEmpty()) {
+                dao.upsertPlaybackStates(statesToUpsert)
+            }
         }
         if (delta.segments.isNotEmpty()) {
             dao.upsertSegments(
@@ -149,15 +165,22 @@ class FoonpodRepository(
             )
         }
 
-        dao.replaceQueue(delta.queue)
-        dao.clearPendingPlayback()
-        prefs.setPendingQueueUpdatedAt(null)
+        // Only clear pending items that haven't been superseded while the request was in flight
+        for (sent in pendingPlayback) {
+            dao.deletePendingPlaybackIfMatching(sent.episodeId, sent.updatedAt)
+        }
+        if (pendingQueueTs != null && prefs.getPendingQueueUpdatedAt() == pendingQueueTs) {
+            prefs.setPendingQueueUpdatedAt(null)
+        }
+        if (prefs.getPendingQueueUpdatedAt() == null) {
+            dao.replaceQueue(delta.queue)
+        }
         prefs.saveSyncCursor(delta.serverTime)
 
         if (prefs.getPrefs().autoDownloadQueueWifi && delta.queue.isNotEmpty()) {
             DownloadWorker.enqueueQueueAutoDownload(context)
         }
-        return true
+        true
     }
 
     suspend fun savePlaybackProgress(
@@ -165,25 +188,27 @@ class FoonpodRepository(
         positionSec: Double,
         durationSec: Double,
         played: Boolean,
-        triggerSync: Boolean = false
+        triggerSync: Boolean = false,
+        updatedAt: String = Instant.now().toString()
     ) {
-        val now = Instant.now().toString()
+        val pos = positionSec.coerceAtLeast(0.0)
+        val dur = durationSec.coerceAtLeast(0.0)
         dao.upsertPlaybackState(
             PlaybackStateEntity(
                 episodeId = episodeId,
-                positionSec = positionSec.coerceAtLeast(0.0),
-                durationSec = durationSec.coerceAtLeast(0.0),
+                positionSec = pos,
+                durationSec = dur,
                 played = played,
-                updatedAt = now
+                updatedAt = updatedAt
             )
         )
         dao.upsertPendingPlayback(
             PendingPlaybackEntity(
                 episodeId = episodeId,
-                positionSec = positionSec.coerceAtLeast(0.0),
-                durationSec = durationSec.coerceAtLeast(0.0),
+                positionSec = pos,
+                durationSec = dur,
                 played = played,
-                updatedAt = now
+                updatedAt = updatedAt
             )
         )
         if (played) {
@@ -193,6 +218,97 @@ class FoonpodRepository(
             removeFromQueue(episodeId)
         }
         if (triggerSync) {
+            pushPlaybackStateOrEnqueue(
+                PlaybackStateDto(
+                    episodeId = episodeId,
+                    positionSec = pos,
+                    durationSec = dur,
+                    played = played,
+                    updatedAt = updatedAt
+                )
+            )
+        }
+    }
+
+    /**
+     * Persists playback progress on the application-scoped coroutine scope so it survives
+     * service/activity destruction, and also enqueues an expedited WorkManager sync in case
+     * the OS terminates the process before the direct HTTP push completes.
+     */
+    fun savePlaybackProgressDetached(
+        episodeId: String,
+        positionSec: Double,
+        durationSec: Double,
+        played: Boolean,
+        updatedAt: String = Instant.now().toString()
+    ) {
+        appScope.launch {
+            runCatching {
+                val pos = positionSec.coerceAtLeast(0.0)
+                val dur = durationSec.coerceAtLeast(0.0)
+                dao.upsertPlaybackState(
+                    PlaybackStateEntity(
+                        episodeId = episodeId,
+                        positionSec = pos,
+                        durationSec = dur,
+                        played = played,
+                        updatedAt = updatedAt
+                    )
+                )
+                dao.upsertPendingPlayback(
+                    PendingPlaybackEntity(
+                        episodeId = episodeId,
+                        positionSec = pos,
+                        durationSec = dur,
+                        played = played,
+                        updatedAt = updatedAt
+                    )
+                )
+                SyncWorker.enqueueOneShot(context)
+                pushPlaybackStateOrEnqueue(
+                    PlaybackStateDto(
+                        episodeId = episodeId,
+                        positionSec = pos,
+                        durationSec = dur,
+                        played = played,
+                        updatedAt = updatedAt
+                    ),
+                    enqueueOnFailure = false
+                )
+            }
+        }
+    }
+
+    private suspend fun pushPlaybackStateOrEnqueue(
+        state: PlaybackStateDto,
+        enqueueOnFailure: Boolean = true
+    ) {
+        val session = prefs.getSession() ?: return
+        val pushed = runCatching {
+            val res = api.updateEpisodeState(session.serverUrl, session.token, state)
+            dao.deletePendingPlaybackIfMatching(state.episodeId, state.updatedAt)
+            // If server rejected our write because another device had a newer state, adopt it locally
+            val serverState = res.playbackState
+            if (!res.applied && serverState != null) {
+                val local = dao.getPlaybackState(state.episodeId)
+                val remoteInstant = runCatching { Instant.parse(serverState.updatedAt) }.getOrNull()
+                val localInstant = local?.let { runCatching { Instant.parse(it.updatedAt) }.getOrNull() }
+                if (localInstant == null || (remoteInstant != null && remoteInstant.isAfter(localInstant))) {
+                    dao.upsertPlaybackState(
+                        PlaybackStateEntity(
+                            episodeId = serverState.episodeId,
+                            positionSec = serverState.positionSec,
+                            durationSec = serverState.durationSec,
+                            played = serverState.played,
+                            updatedAt = serverState.updatedAt
+                        )
+                    )
+                }
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!pushed && enqueueOnFailure) {
             SyncWorker.enqueueOneShot(context)
         }
     }

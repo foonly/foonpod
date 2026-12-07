@@ -5,6 +5,7 @@ import dev.foonly.foonpod.data.FoonpodRepository
 import dev.foonly.foonpod.data.local.FoonpodDatabase
 import dev.foonly.foonpod.data.local.PrefsStore
 import dev.foonly.foonpod.data.remote.FoonpodApi
+import dev.foonly.foonpod.work.SyncWorker
 
 class FoonpodApp : Application() {
     lateinit var repository: FoonpodRepository
@@ -18,5 +19,6 @@ class FoonpodApp : Application() {
             prefs = PrefsStore(this),
             api = FoonpodApi()
         )
+        SyncWorker.schedulePeriodic(this)
     }
 }

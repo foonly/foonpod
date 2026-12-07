@@ -155,6 +155,20 @@ private data class UpdateFiltersRequestDto(
 )
 
 @Serializable
+private data class UpdateEpisodeStateRequestDto(
+    @SerialName("position_sec") val positionSec: Double,
+    @SerialName("duration_sec") val durationSec: Double,
+    val played: Boolean,
+    @SerialName("updated_at") val updatedAt: String
+)
+
+@Serializable
+data class UpdateEpisodeStateResponseDto(
+    val applied: Boolean = false,
+    @SerialName("playback_state") val playbackState: PlaybackStateDto? = null
+)
+
+@Serializable
 private data class ErrorDto(val error: String = "Request failed")
 
 class FoonpodApi {
@@ -182,6 +196,28 @@ class FoonpodApi {
 
     suspend fun sync(serverUrl: String, token: String, req: SyncRequestDto): SyncResponseDto =
         executeJson(serverUrl, "/api/v1/sync", "POST", token, json.encodeToString(req))
+
+    suspend fun updateEpisodeState(
+        serverUrl: String,
+        token: String,
+        state: PlaybackStateDto
+    ): UpdateEpisodeStateResponseDto {
+        val body = json.encodeToString(
+            UpdateEpisodeStateRequestDto(
+                positionSec = state.positionSec,
+                durationSec = state.durationSec,
+                played = state.played,
+                updatedAt = state.updatedAt
+            )
+        )
+        return executeJson(
+            serverUrl,
+            "/api/v1/episodes/${state.episodeId}/state",
+            "PUT",
+            token,
+            body
+        )
+    }
 
     suspend fun search(serverUrl: String, token: String, query: String): List<SearchResultDto> {
         val encoded = URLEncoder.encode(query, "UTF-8")

@@ -75,6 +75,35 @@ export function clearPendingPlayback() {
   localStorage.removeItem(OUTBOX_PLAYBACK_KEY);
 }
 
+export function removePendingPlaybackIfMatching(episodeId: string, updatedAt: string) {
+  const map = loadPendingPlayback();
+  if (map[episodeId]?.updated_at !== updatedAt) return;
+  delete map[episodeId];
+  if (Object.keys(map).length === 0) {
+    localStorage.removeItem(OUTBOX_PLAYBACK_KEY);
+  } else {
+    localStorage.setItem(OUTBOX_PLAYBACK_KEY, JSON.stringify(map));
+  }
+}
+
+export function clearPendingPlaybackMatching(sent: PlaybackState[]) {
+  if (sent.length === 0) return;
+  const map = loadPendingPlayback();
+  let changed = false;
+  for (const item of sent) {
+    if (map[item.episode_id]?.updated_at === item.updated_at) {
+      delete map[item.episode_id];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  if (Object.keys(map).length === 0) {
+    localStorage.removeItem(OUTBOX_PLAYBACK_KEY);
+  } else {
+    localStorage.setItem(OUTBOX_PLAYBACK_KEY, JSON.stringify(map));
+  }
+}
+
 export function loadPendingQueue(): { episode_ids: string[]; updated_at: string } | null {
   try {
     const raw = localStorage.getItem(OUTBOX_QUEUE_KEY);
@@ -93,6 +122,13 @@ export function savePendingQueue(episodeIds: string[]) {
 
 export function clearPendingQueue() {
   localStorage.removeItem(OUTBOX_QUEUE_KEY);
+}
+
+export function clearPendingQueueIfMatching(updatedAt: string) {
+  const cur = loadPendingQueue();
+  if (cur && cur.updated_at === updatedAt) {
+    localStorage.removeItem(OUTBOX_QUEUE_KEY);
+  }
 }
 
 export function loadPrefs(): UserPrefs {

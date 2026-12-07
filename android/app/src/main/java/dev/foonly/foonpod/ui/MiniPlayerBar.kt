@@ -1,5 +1,6 @@
 package dev.foonly.foonpod.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,15 +15,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import dev.foonly.foonpod.data.local.SegmentEntity
 import dev.foonly.foonpod.playback.NowPlayingState
 
 @Composable
 fun MiniPlayerBar(
     state: NowPlayingState,
+    adSegments: List<SegmentEntity> = emptyList(),
     onOpenSheet: () -> Unit,
     onTogglePlay: () -> Unit,
     onRewind15: () -> Unit,
@@ -34,18 +39,40 @@ fun MiniPlayerBar(
     val progress = if (state.durationMs > 0) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val durSec = (state.durationMs / 1000.0).coerceAtLeast(1.0)
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val activeColor = MaterialTheme.colorScheme.primary
+    val adColor = MaterialTheme.colorScheme.secondary
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 6.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            LinearProgressIndicator(
-                progress = { progress },
+            Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-            )
+                    .height(3.dp)
+            ) {
+                drawRect(color = trackColor)
+                drawRect(
+                    color = activeColor,
+                    size = Size(size.width * progress, size.height)
+                )
+                val minSegWidth = 2.dp.toPx()
+                for (seg in adSegments) {
+                    val left = ((seg.startSec / durSec).toFloat().coerceIn(0f, 1f)) * size.width
+                    val right = ((seg.endSec / durSec).toFloat().coerceIn(0f, 1f)) * size.width
+                    val segWidth = (right - left).coerceAtLeast(minSegWidth).coerceAtMost(size.width - left)
+                    if (segWidth > 0f) {
+                        drawRect(
+                            color = adColor.copy(alpha = 0.8f),
+                            topLeft = Offset(left, 0f),
+                            size = Size(segWidth, size.height)
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
