@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0 (2026-12-07)
+
+#### Features
+
+- add Android ad markers, live-scrolling transcript, and reliable timecode sync (BREAKING CHANGE) (fcbd583)
+
 ## 0.15.0 (2026-12-07)
 
 #### Features
