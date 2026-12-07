@@ -519,6 +519,7 @@ export function App() {
       episodesById={episodesById}
       autoSkipAds={prefs.autoSkipAds}
       skipCategories={prefs.skipCategories}
+      adSkipSound={prefs.adSkipSound}
       initialRate={prefs.playbackRate}
       onPlaybackRateChange={(rate) => handleUpdatePrefs({ ...prefs, playbackRate: rate })}
       onProgressSync={handleProgressSync}

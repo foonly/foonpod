@@ -17,6 +17,7 @@ export interface SkipCategories {
 export interface UserPrefs {
   autoSkipAds: boolean;
   skipCategories: SkipCategories;
+  adSkipSound: boolean;
   autoDeletePlayed: boolean;
   playbackRate: number;
   theme: ThemeMode;
@@ -29,6 +30,7 @@ const DEFAULT_PREFS: UserPrefs = {
     inserted_ad: true,
     self_sponsor: true,
   },
+  adSkipSound: true,
   autoDeletePlayed: true,
   playbackRate: 1.0,
   theme: 'system',

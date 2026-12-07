@@ -292,6 +292,9 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                     )
                     if (targetMs != null) {
                         player.seekTo(targetMs)
+                        if (prefs.adSkipSound) {
+                            AdSkipSoundPlayer.play()
+                        }
                         pushWidgetUpdate()
                     }
                 }

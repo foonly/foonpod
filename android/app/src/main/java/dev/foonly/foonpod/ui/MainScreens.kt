@@ -30,6 +30,7 @@ import dev.foonly.foonpod.data.hasEpisodeFilter
 import dev.foonly.foonpod.data.matchesEpisodeFilter
 import dev.foonly.foonpod.data.local.*
 import dev.foonly.foonpod.data.remote.SearchResultDto
+import dev.foonly.foonpod.playback.AdSkipSoundPlayer
 import dev.foonly.foonpod.playback.NowPlayingState
 import kotlinx.coroutines.launch
 
@@ -711,6 +712,29 @@ fun SettingsScreen(
                                     checked = prefs.skipSelfSponsor,
                                     onCheckedChange = { scope.launch { repository.prefs.setSkipSelfSponsor(it) } }
                                 )
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Play chime on skip", style = MaterialTheme.typography.bodySmall)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = { AdSkipSoundPlayer.play() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("Test", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Checkbox(
+                                        checked = prefs.adSkipSound,
+                                        onCheckedChange = { scope.launch { repository.prefs.setAdSkipSound(it) } }
+                                    )
+                                }
                             }
                         }
                     }

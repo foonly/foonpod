@@ -15,6 +15,7 @@ import {
 import type { FoonpodClient } from '../api/client';
 import type { AuthSession, Episode, Invite, Podcast } from '../types';
 import type { ThemeMode, UserPrefs } from '../storage/offlineStore';
+import { playAdSkipChime } from '../utils/adSkipSound';
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '';
@@ -211,29 +212,49 @@ export function SettingsPage({
         </div>
 
         {prefs.autoSkipAds && (
-          <div className="flex flex-wrap gap-4 border-t border-zinc-200 pt-3 pl-8 text-xs text-zinc-700 dark:border-zinc-800 dark:text-zinc-300">
-            {(
-              [
-                { key: 'host_read', label: 'Host-read ads' },
-                { key: 'inserted_ad', label: 'Inserted ads' },
-                { key: 'self_sponsor', label: 'Self-sponsors / promos' },
-              ] as const
-            ).map(({ key, label }) => (
-              <label key={key} className="inline-flex cursor-pointer items-center gap-2">
+          <div className="space-y-3 border-t border-zinc-200 pt-3 pl-8 text-xs text-zinc-700 dark:border-zinc-800 dark:text-zinc-300">
+            <div className="flex flex-wrap gap-4">
+              {(
+                [
+                  { key: 'host_read', label: 'Host-read ads' },
+                  { key: 'inserted_ad', label: 'Inserted ads' },
+                  { key: 'self_sponsor', label: 'Self-sponsors / promos' },
+                ] as const
+              ).map(({ key, label }) => (
+                <label key={key} className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={prefs.skipCategories[key]}
+                    onChange={(e) =>
+                      onUpdatePrefs({
+                        ...prefs,
+                        skipCategories: { ...prefs.skipCategories, [key]: e.target.checked },
+                      })
+                    }
+                    className="h-3.5 w-3.5 accent-indigo-600"
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex items-center justify-between border-t border-zinc-200 pt-2.5 dark:border-zinc-800">
+              <label className="inline-flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={prefs.skipCategories[key]}
-                  onChange={(e) =>
-                    onUpdatePrefs({
-                      ...prefs,
-                      skipCategories: { ...prefs.skipCategories, [key]: e.target.checked },
-                    })
-                  }
+                  checked={prefs.adSkipSound}
+                  onChange={(e) => onUpdatePrefs({ ...prefs, adSkipSound: e.target.checked })}
                   className="h-3.5 w-3.5 accent-indigo-600"
                 />
-                <span>{label}</span>
+                <span>Play chime when an ad is skipped</span>
               </label>
-            ))}
+              <button
+                type="button"
+                onClick={() => playAdSkipChime()}
+                className="rounded border border-zinc-300 px-2 py-0.5 text-[11px] text-zinc-700 hover:border-indigo-500 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:text-white"
+              >
+                Test
+              </button>
+            </div>
           </div>
         )}
       </div>

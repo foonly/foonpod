@@ -3,6 +3,7 @@ import type { Episode, EpisodeSegment, PlaybackState, Podcast } from '../types';
 import type { FoonpodClient } from '../api/client';
 import { getCachedAudioObjectUrl } from '../storage/audioCache';
 import { queuePendingPlayback, type SkipCategories } from '../storage/offlineStore';
+import { playAdSkipChime } from '../utils/adSkipSound';
 
 interface SkippedBanner {
   label: string;
@@ -37,6 +38,7 @@ export function PlayerProvider({
   episodesById,
   autoSkipAds,
   skipCategories,
+  adSkipSound,
   initialRate,
   onPlaybackRateChange,
   onProgressSync,
@@ -47,6 +49,7 @@ export function PlayerProvider({
   episodesById: Record<string, Episode>;
   autoSkipAds: boolean;
   skipCategories: SkipCategories;
+  adSkipSound: boolean;
   initialRate: number;
   onPlaybackRateChange: (rate: number) => void;
   onProgressSync: (state: PlaybackState, immediate?: boolean) => void;
@@ -78,6 +81,9 @@ export function PlayerProvider({
 
   const skipCategoriesRef = useRef(skipCategories);
   skipCategoriesRef.current = skipCategories;
+
+  const adSkipSoundRef = useRef(adSkipSound);
+  adSkipSoundRef.current = adSkipSound;
 
   const onProgressSyncRef = useRef(onProgressSync);
   onProgressSyncRef.current = onProgressSync;
@@ -317,6 +323,9 @@ export function PlayerProvider({
           skippedIdsRef.current.add(hit.id);
           audio.currentTime = hit.end_sec;
           setCurrentTime(hit.end_sec);
+          if (adSkipSoundRef.current) {
+            playAdSkipChime(audio.volume);
+          }
           setSkippedBanner({
             label: hit.label || 'Ad segment',
             fromSec: hit.start_sec,
