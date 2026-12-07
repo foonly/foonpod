@@ -53,6 +53,11 @@ class FoonpodRepository(
         return session
     }
 
+    suspend fun fetchServerVersion(): String? {
+        val session = prefs.getSession() ?: return null
+        return runCatching { api.health(session.serverUrl).version.takeIf { it.isNotBlank() } }.getOrNull()
+    }
+
     suspend fun signOut() {
         clearAllDownloads()
         dao.clearAllUserData()

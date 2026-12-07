@@ -37,6 +37,13 @@ data class AuthResponseDto(
 )
 
 @Serializable
+data class HealthDto(
+    val status: String = "",
+    val version: String = "",
+    @SerialName("server_time") val serverTime: String = ""
+)
+
+@Serializable
 data class AuthStatusDto(
     @SerialName("needs_setup") val needsSetup: Boolean = false,
     @SerialName("allow_registration") val allowRegistration: Boolean = false
@@ -184,6 +191,9 @@ class FoonpodApi {
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun health(serverUrl: String): HealthDto =
+        executeJson(serverUrl, "/api/v1/health", "GET", null, null)
 
     suspend fun authStatus(serverUrl: String): AuthStatusDto =
         executeJson(serverUrl, "/api/v1/auth/status", "GET", null, null)

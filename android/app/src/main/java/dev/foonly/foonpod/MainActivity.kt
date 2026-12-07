@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.foonly.foonpod.data.VersionCompat
 import dev.foonly.foonpod.data.local.AppPrefs
 import dev.foonly.foonpod.data.local.PodcastEntity
 import dev.foonly.foonpod.data.local.SegmentEntity
@@ -59,6 +60,22 @@ class MainActivity : ComponentActivity() {
                 var selectedPodcast by remember { mutableStateOf<PodcastEntity?>(null) }
                 var syncing by remember { mutableStateOf(false) }
                 var showPlayerSheet by remember { mutableStateOf(false) }
+                var incompatibleServerVersion by remember(session?.serverUrl) { mutableStateOf<String?>(null) }
+                var updateWarningDismissed by remember(session?.serverUrl) { mutableStateOf(false) }
+                var checkingServerVersion by remember { mutableStateOf(false) }
+
+                suspend fun checkServerCompatibility() {
+                    checkingServerVersion = true
+                    val serverVer = repository.fetchServerVersion()
+                    incompatibleServerVersion = if (
+                        serverVer != null && VersionCompat.isServerMajorNewer(BuildConfig.VERSION_NAME, serverVer)
+                    ) {
+                        serverVer
+                    } else {
+                        null
+                    }
+                    checkingServerVersion = false
+                }
 
                 fun playOrToggle(ep: dev.foonly.foonpod.data.local.EpisodeWithDetails) {
                     if (nowPlaying.episodeId == ep.episode.id) {
@@ -78,10 +95,18 @@ class MainActivity : ComponentActivity() {
 
                 val lifecycleOwner = LocalLifecycleOwner.current
 
-                // Sync when returning to foreground so paused players pick up positions from other devices
+                // Check server major-version compatibility immediately when a session becomes active
+                LaunchedEffect(session?.token) {
+                    if (session != null) {
+                        checkServerCompatibility()
+                    }
+                }
+
+                // Sync & check server major-version compatibility when returning to foreground
                 DisposableEffect(lifecycleOwner, session?.token) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME && session != null) {
+                            scope.launch { checkServerCompatibility() }
                             scope.launch {
                                 syncing = true
                                 runCatching { repository.syncNow(full = false) }
@@ -112,6 +137,14 @@ class MainActivity : ComponentActivity() {
                         AuthScreen(
                             repository = repository,
                             onSignedIn = { currentTab = 0 }
+                        )
+                    } else if (incompatibleServerVersion != null && !updateWarningDismissed) {
+                        UpdateRequiredScreen(
+                            clientVersion = BuildConfig.VERSION_NAME,
+                            serverVersion = incompatibleServerVersion!!,
+                            checking = checkingServerVersion,
+                            onCheckAgain = { scope.launch { checkServerCompatibility() } },
+                            onContinueAnyway = { updateWarningDismissed = true }
                         )
                     } else {
                         Scaffold(
