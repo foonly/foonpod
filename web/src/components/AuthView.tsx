@@ -62,15 +62,17 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-950 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-8 shadow-2xl">
+    <div className="flex min-h-screen items-center justify-center bg-zinc-50 p-4 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+      <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-xl dark:border-zinc-800 dark:bg-zinc-900/80 dark:shadow-2xl">
         <div className="mb-6 flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white">
             <Headphones className="h-6 w-6" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-white">Foonpod</h1>
-            <p className="text-xs text-zinc-400">
+            <h1 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+              Foonpod
+            </h1>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400">
               {needsSetup ? 'Create your admin account to get started' : 'Sign in to sync your podcasts'}
             </p>
           </div>
@@ -78,7 +80,7 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">
+            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
               Server URL (leave empty for current host)
             </label>
             <input
@@ -86,47 +88,53 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}
               placeholder="https://podcasts.example.com"
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-600"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">Username</label>
+            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              Username
+            </label>
             <input
               type="text"
               required
               autoFocus
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">Password</label>
+            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              Password
+            </label>
             <input
               type="password"
               required
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">Device Name</label>
+            <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              Device Name
+            </label>
             <input
               type="text"
               value={deviceName}
               onChange={(e) => setDeviceName(e.target.value)}
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
 
           {mode === 'register' && !needsSetup && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-400">
+              <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
                 Invite Code {allowRegister ? '(optional)' : ''}
               </label>
               <input
@@ -135,13 +143,13 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
                 placeholder="XXXX-XXXX-XXXX"
-                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm uppercase text-zinc-100 placeholder-zinc-600 focus:border-indigo-500 focus:outline-none"
+                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm uppercase text-zinc-900 placeholder-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-600"
               />
             </div>
           )}
 
           {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
               {error}
             </div>
           )}
@@ -157,12 +165,12 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
         </form>
 
         {!needsSetup && (
-          <div className="mt-4 text-center text-xs text-zinc-400">
+          <div className="mt-4 text-center text-xs text-zinc-600 dark:text-zinc-400">
             {mode === 'login' ? (
               <button
                 type="button"
                 onClick={() => setMode('register')}
-                className="text-indigo-400 hover:underline"
+                className="text-indigo-600 hover:underline dark:text-indigo-400"
               >
                 {allowRegister ? 'Need an account? Register' : 'Have an invite code? Create account'}
               </button>
@@ -170,7 +178,7 @@ export function AuthView({ onAuthenticated }: { onAuthenticated: (session: AuthS
               <button
                 type="button"
                 onClick={() => setMode('login')}
-                className="text-indigo-400 hover:underline"
+                className="text-indigo-600 hover:underline dark:text-indigo-400"
               >
                 Already have an account? Sign in
               </button>

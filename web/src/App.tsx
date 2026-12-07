@@ -38,6 +38,7 @@ import {
   saveSyncCursor,
   type UserPrefs,
 } from './storage/offlineStore';
+import { applyTheme, subscribeSystemTheme } from './utils/theme';
 import type { AuthSession, Episode, PlaybackState, Podcast } from './types';
 
 type Tab = 'library' | 'queue' | 'discover' | 'settings';
@@ -488,6 +489,12 @@ export function App() {
     savePrefs(next);
   }, []);
 
+  useEffect(() => {
+    applyTheme(prefs.theme);
+    if (prefs.theme !== 'system') return;
+    return subscribeSystemTheme(() => applyTheme('system'));
+  }, [prefs.theme]);
+
   if (!session) {
     return (
       <AuthView
@@ -517,15 +524,17 @@ export function App() {
       onProgressSync={handleProgressSync}
       onEpisodeEnded={handleEpisodeEnded}
     >
-      <div className="flex h-screen flex-col bg-zinc-950 text-zinc-100">
+      <div className="flex h-screen flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Sidebar */}
-          <aside className="hidden w-56 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950 p-4 md:flex">
+          <aside className="hidden w-56 shrink-0 flex-col border-r border-zinc-200 bg-white p-4 md:flex dark:border-zinc-800/80 dark:bg-zinc-950">
             <div className="mb-6 flex items-center gap-2.5 px-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
                 <Headphones className="h-4 w-4" />
               </div>
-              <span className="text-base font-semibold tracking-tight text-white">Foonpod</span>
+              <span className="text-base font-semibold tracking-tight text-zinc-900 dark:text-white">
+                Foonpod
+              </span>
             </div>
 
             <nav className="space-y-1">
@@ -546,8 +555,8 @@ export function App() {
                     onClick={() => navigate(item.id, null)}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
                       active
-                        ? 'bg-indigo-600/15 text-indigo-300'
-                        : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
+                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-600/15 dark:text-indigo-300'
+                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'
                     }`}
                   >
                     <Icon className="h-4 w-4" />
@@ -557,14 +566,16 @@ export function App() {
               })}
             </nav>
 
-            <div className="mt-auto rounded-lg border border-zinc-800/80 bg-zinc-900/50 p-3 text-xs text-zinc-400">
+            <div className="mt-auto rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-600 dark:border-zinc-800/80 dark:bg-zinc-900/50 dark:text-zinc-400">
               <div className="flex items-center justify-between">
-                <span className="font-medium text-zinc-200">{session.user.username}</span>
+                <span className="font-medium text-zinc-900 dark:text-zinc-200">
+                  {session.user.username}
+                </span>
                 <button
                   type="button"
                   onClick={() => void syncWithServer(false)}
                   title="Sync now"
-                  className="text-zinc-400 hover:text-white"
+                  className="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
                 </button>
@@ -589,7 +600,7 @@ export function App() {
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize ${
                     tab === t && !selectedPodcast
                       ? 'bg-indigo-600 text-white'
-                      : 'bg-zinc-900 text-zinc-400'
+                      : 'bg-zinc-200/80 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800'
                   }`}
                 >
                   {t}

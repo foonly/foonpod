@@ -27,7 +27,8 @@ data class AppPrefs(
     val autoDownloadQueueWifi: Boolean = true,
     val autoDeletePlayed: Boolean = true,
     val playbackSpeed: Float = 1.0f,
-    val lastSyncedAt: String = ""
+    val lastSyncedAt: String = "",
+    val themeMode: String = "system"
 )
 
 class PrefsStore(private val context: Context) {
@@ -46,6 +47,7 @@ class PrefsStore(private val context: Context) {
         val AUTO_DELETE_PLAYED = booleanPreferencesKey("auto_delete_played")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val LAST_SYNCED_AT = stringPreferencesKey("last_synced_at")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val sessionFlow: Flow<UserSession?> = context.dataStore.data.map { p ->
@@ -61,6 +63,12 @@ class PrefsStore(private val context: Context) {
     }
 
     val prefsFlow: Flow<AppPrefs> = context.dataStore.data.map { p ->
+        val rawTheme = p[Keys.THEME_MODE]
+        val themeMode = if (rawTheme == "system" || rawTheme == "dark" || rawTheme == "light") {
+            rawTheme
+        } else {
+            "system"
+        }
         AppPrefs(
             autoSkipAds = p[Keys.AUTO_SKIP_ADS] ?: true,
             skipHostRead = p[Keys.SKIP_HOST_READ] ?: true,
@@ -69,7 +77,8 @@ class PrefsStore(private val context: Context) {
             autoDownloadQueueWifi = p[Keys.AUTO_DOWNLOAD_QUEUE_WIFI] ?: true,
             autoDeletePlayed = p[Keys.AUTO_DELETE_PLAYED] ?: true,
             playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: 1.0f,
-            lastSyncedAt = p[Keys.LAST_SYNCED_AT].orEmpty()
+            lastSyncedAt = p[Keys.LAST_SYNCED_AT].orEmpty(),
+            themeMode = themeMode
         )
     }
 
@@ -141,6 +150,11 @@ class PrefsStore(private val context: Context) {
 
     suspend fun setPlaybackSpeed(speed: Float) {
         context.dataStore.edit { it[Keys.PLAYBACK_SPEED] = speed }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        val normalized = if (mode == "dark" || mode == "light" || mode == "system") mode else "system"
+        context.dataStore.edit { it[Keys.THEME_MODE] = normalized }
     }
 
     suspend fun getPrefs(): AppPrefs = prefsFlow.first()
