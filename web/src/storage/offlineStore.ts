@@ -6,6 +6,8 @@ const OUTBOX_PLAYBACK_KEY = 'foonpod:outbox_playback';
 const OUTBOX_QUEUE_KEY = 'foonpod:outbox_queue';
 const PREFS_KEY = 'foonpod:prefs';
 
+export type ThemeMode = 'system' | 'dark' | 'light';
+
 export interface SkipCategories {
   host_read: boolean;
   inserted_ad: boolean;
@@ -17,6 +19,7 @@ export interface UserPrefs {
   skipCategories: SkipCategories;
   autoDeletePlayed: boolean;
   playbackRate: number;
+  theme: ThemeMode;
 }
 
 const DEFAULT_PREFS: UserPrefs = {
@@ -28,6 +31,7 @@ const DEFAULT_PREFS: UserPrefs = {
   },
   autoDeletePlayed: true,
   playbackRate: 1.0,
+  theme: 'system',
 };
 
 export function loadSession(): AuthSession | null {
@@ -100,9 +104,14 @@ export function loadPrefs(): UserPrefs {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<UserPrefs>;
+    const theme: ThemeMode =
+      parsed.theme === 'dark' || parsed.theme === 'light' || parsed.theme === 'system'
+        ? parsed.theme
+        : DEFAULT_PREFS.theme;
     return {
       ...DEFAULT_PREFS,
       ...parsed,
+      theme,
       skipCategories: {
         ...DEFAULT_PREFS.skipCategories,
         ...(parsed.skipCategories ?? {}),

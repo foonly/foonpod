@@ -50,10 +50,10 @@ export function TranscriptDrawer({
   }, [activeIndex, query]);
 
   return (
-    <div className="fixed right-4 bottom-24 z-40 flex h-[60vh] w-[min(28rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-950/95 shadow-2xl backdrop-blur">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+    <div className="fixed right-4 bottom-24 z-40 flex h-[60vh] w-[min(28rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white/95 shadow-2xl backdrop-blur dark:border-zinc-700/80 dark:bg-zinc-950/95">
+      <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
         <div className="min-w-0">
-          <div className="text-xs font-semibold tracking-wide text-zinc-200 uppercase">
+          <div className="text-xs font-semibold tracking-wide text-zinc-900 uppercase dark:text-zinc-200">
             Transcript
           </div>
           <div className="truncate text-[11px] text-zinc-500">{title}</div>
@@ -61,21 +61,21 @@ export function TranscriptDrawer({
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+          className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="border-b border-zinc-800 px-3 py-2">
+      <div className="border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search transcript..."
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 py-1.5 pr-3 pl-8 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-lg border border-zinc-300 bg-zinc-50 py-1.5 pr-3 pl-8 text-xs text-zinc-900 placeholder-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-500"
           />
         </div>
       </div>
@@ -94,11 +94,11 @@ export function TranscriptDrawer({
                 onClick={() => onSeek(u.start_sec)}
                 className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition ${
                   isActive
-                    ? 'bg-indigo-600/20 text-zinc-100 ring-1 ring-indigo-500/40'
-                    : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+                    ? 'bg-indigo-50 text-zinc-900 ring-1 ring-indigo-500/40 dark:bg-indigo-600/20 dark:text-zinc-100'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-200'
                 }`}
               >
-                <span className="mt-0.5 shrink-0 font-mono text-[10px] text-indigo-400">
+                <span className="mt-0.5 shrink-0 font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
                   {formatTime(u.start_sec)}
                 </span>
                 <span className="leading-relaxed">{u.text}</span>

@@ -49,32 +49,36 @@ function SubscriptionFilterPanel({
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 text-xs">
+    <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-xs dark:border-zinc-800 dark:bg-zinc-950/70">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-zinc-200">Subscription Episode Filters</span>
+        <span className="font-medium text-zinc-900 dark:text-zinc-200">
+          Subscription Episode Filters
+        </span>
         <span className="text-[11px] text-zinc-500">
           Comma-separated, case-insensitive title matches
         </span>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1">
-          <span className="block text-zinc-400">Only show episodes matching</span>
+          <span className="block text-zinc-600 dark:text-zinc-400">
+            Only show episodes matching
+          </span>
           <input
             type="text"
             value={includeDraft}
             onChange={(e) => setIncludeDraft(e.target.value)}
             placeholder="e.g. Full Episode, Q&A"
-            className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-500"
           />
         </label>
         <label className="space-y-1">
-          <span className="block text-zinc-400">Hide episodes matching</span>
+          <span className="block text-zinc-600 dark:text-zinc-400">Hide episodes matching</span>
           <input
             type="text"
             value={excludeDraft}
             onChange={(e) => setExcludeDraft(e.target.value)}
             placeholder="e.g. Trailer, Bonus, Rebroadcast"
-            className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder-zinc-500"
           />
         </label>
       </div>
@@ -84,7 +88,7 @@ function SubscriptionFilterPanel({
             type="button"
             disabled={saving}
             onClick={() => void handleClear()}
-            className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-zinc-500 disabled:opacity-50"
+            className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-zinc-500"
           >
             Clear
           </button>
@@ -177,26 +181,28 @@ export function PodcastDetailPage({
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-white"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
       >
         <ArrowLeft className="h-4 w-4" />
         Back to Library
       </button>
 
       {/* Podcast Header */}
-      <div className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
+      <div className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900/60 dark:shadow-none">
         <div className="flex flex-col gap-5 sm:flex-row">
           {podcast.image_url && (
             <img
               src={podcast.image_url}
               alt={podcast.title}
-              className="h-32 w-32 shrink-0 rounded-xl bg-zinc-800 object-cover shadow-lg"
+              className="h-32 w-32 shrink-0 rounded-xl bg-zinc-200 object-cover shadow-lg dark:bg-zinc-800"
             />
           )}
           <div className="min-w-0 flex-1 space-y-2">
-            <h2 className="text-2xl font-semibold text-white">{podcast.title}</h2>
-            <p className="text-sm text-indigo-300">{podcast.author}</p>
-            <p className="line-clamp-3 text-xs leading-relaxed text-zinc-400">
+            <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white">
+              {podcast.title}
+            </h2>
+            <p className="text-sm text-indigo-600 dark:text-indigo-300">{podcast.author}</p>
+            <p className="line-clamp-3 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
               {stripHtml(podcast.description)}
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -204,7 +210,7 @@ export function PodcastDetailPage({
                 type="button"
                 onClick={onRefresh}
                 disabled={refreshing}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:border-zinc-400 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                 Refresh Feed
@@ -214,14 +220,14 @@ export function PodcastDetailPage({
                 onClick={() => setFilterPanelOpen((v) => !v)}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                   filterActive
-                    ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
-                    : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                    ? 'border-indigo-500/50 bg-indigo-500/10 text-indigo-700 hover:bg-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25'
+                    : 'border-zinc-300 bg-white text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-500'
                 }`}
               >
                 <Filter className="h-3.5 w-3.5" />
                 Episode Filter
                 {filterActive && (
-                  <span className="rounded bg-indigo-500/30 px-1.5 py-0.5 text-[10px] font-semibold">
+                  <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold dark:bg-indigo-500/30">
                     Active
                   </span>
                 )}
@@ -229,7 +235,7 @@ export function PodcastDetailPage({
               <button
                 type="button"
                 onClick={onUnsubscribe}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-500/20 dark:text-red-300"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Unsubscribe
@@ -259,7 +265,7 @@ export function PodcastDetailPage({
             className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition ${
               filter === tab
                 ? 'bg-indigo-600 text-white'
-                : 'bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                : 'bg-zinc-200/80 text-zinc-700 hover:bg-zinc-200 hover:text-zinc-900 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
             }`}
           >
             {tab}
@@ -273,7 +279,7 @@ export function PodcastDetailPage({
               <button
                 type="button"
                 onClick={() => setShowHidden((v) => !v)}
-                className="text-indigo-400 hover:text-indigo-300 hover:underline"
+                className="text-indigo-600 hover:text-indigo-500 hover:underline dark:text-indigo-400 dark:hover:text-indigo-300"
               >
                 {showHidden ? 'Apply filter' : `${hiddenCount} hidden by filter`}
               </button>
@@ -283,7 +289,7 @@ export function PodcastDetailPage({
       </div>
 
       {/* Episodes */}
-      <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/40">
+      <div className="divide-y divide-zinc-200 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xs dark:divide-zinc-800/80 dark:border-zinc-800 dark:bg-zinc-900/40 dark:shadow-none">
         {filtered.map((ep) => (
           <EpisodeRow
             key={ep.id}

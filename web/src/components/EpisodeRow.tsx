@@ -84,8 +84,8 @@ export function EpisodeRow({
     <div
       className={`p-4 transition ${
         isCurrent
-          ? 'border-l-2 border-l-indigo-500 bg-indigo-500/[0.08] hover:bg-indigo-500/[0.12]'
-          : 'hover:bg-zinc-900/80'
+          ? 'border-l-2 border-l-indigo-500 bg-indigo-500/[0.07] hover:bg-indigo-500/[0.11] dark:bg-indigo-500/[0.08] dark:hover:bg-indigo-500/[0.12]'
+          : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/80'
       }`}
     >
       <div className="flex items-start gap-3.5">
@@ -96,7 +96,7 @@ export function EpisodeRow({
           className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
             isCurrent
               ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/25'
-              : 'bg-zinc-800 text-zinc-200 hover:bg-indigo-600 hover:text-white'
+              : 'bg-zinc-200/80 text-zinc-700 hover:bg-indigo-600 hover:text-white dark:bg-zinc-800 dark:text-zinc-200'
           }`}
         >
           {isCurrent && isPlaying ? (
@@ -111,7 +111,7 @@ export function EpisodeRow({
           <img
             src={episode.image_url || podcast?.image_url}
             alt=""
-            className="mt-0.5 hidden h-10 w-10 shrink-0 rounded-lg bg-zinc-800 object-cover sm:block"
+            className="mt-0.5 hidden h-10 w-10 shrink-0 rounded-lg bg-zinc-200 object-cover sm:block dark:bg-zinc-800"
           />
         )}
 
@@ -120,22 +120,22 @@ export function EpisodeRow({
             <h3
               className={`truncate text-sm font-medium ${
                 isCurrent
-                  ? 'text-white'
+                  ? 'text-zinc-950 dark:text-white'
                   : played
                     ? 'text-zinc-500'
-                    : 'text-zinc-100'
+                    : 'text-zinc-900 dark:text-zinc-100'
               }`}
             >
               {episode.title}
             </h3>
 
             {isCurrent && (
-              <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+              <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/25 dark:text-indigo-200">
                 {isPlaying ? 'Now Playing' : 'Active in Player'}
               </span>
             )}
             {isDownloaded && (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                 <HardDrive className="h-2.5 w-2.5" /> Local
               </span>
             )}
@@ -143,13 +143,13 @@ export function EpisodeRow({
               <button
                 type="button"
                 onClick={() => setSegmentsOpen((v) => !v)}
-                className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-500/25"
+                className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
               >
                 {episode.segments!.length} ad skip
               </button>
             )}
             {detectStatus && (
-              <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
+              <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
                 {detectStatus}
               </span>
             )}
@@ -160,7 +160,7 @@ export function EpisodeRow({
               <button
                 type="button"
                 onClick={() => onOpenPodcast?.(podcast)}
-                className="font-medium text-indigo-300/90 hover:text-indigo-200 hover:underline"
+                className="font-medium text-indigo-600 hover:text-indigo-500 hover:underline dark:text-indigo-300/90 dark:hover:text-indigo-200"
               >
                 {podcast.title}
               </button>
@@ -168,7 +168,7 @@ export function EpisodeRow({
             <span>{formatDate(episode.published_at)}</span>
             {dur > 0 && <span>{formatTime(dur)}</span>}
             {pos > 0 && !played && (
-              <span className="text-indigo-400">
+              <span className="text-indigo-600 dark:text-indigo-400">
                 At {formatTime(pos)}
                 {remaining > 0 ? ` · ${formatTime(remaining)} left` : ''}
               </span>
@@ -176,13 +176,13 @@ export function EpisodeRow({
           </div>
 
           {!showPodcastInfo && episode.description && (
-            <p className="mt-1.5 line-clamp-2 text-xs text-zinc-400">
+            <p className="mt-1.5 line-clamp-2 text-xs text-zinc-600 dark:text-zinc-400">
               {stripHtml(episode.description)}
             </p>
           )}
 
           {progressPct > 0 && !played && (
-            <div className="mt-2 h-1 w-56 max-w-full overflow-hidden rounded-full bg-zinc-800">
+            <div className="mt-2 h-1 w-56 max-w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
               <div style={{ width: `${progressPct}%` }} className="h-full bg-indigo-500" />
             </div>
           )}
@@ -217,7 +217,7 @@ export function EpisodeRow({
                 disabled={!queueControls.canMoveUp}
                 onClick={queueControls.onMoveUp}
                 title="Move up in queue"
-                className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-30"
+                className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-200/80 hover:text-zinc-900 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
               >
                 <ArrowUp className="h-4 w-4" />
               </button>
@@ -226,7 +226,7 @@ export function EpisodeRow({
                 disabled={!queueControls.canMoveDown}
                 onClick={queueControls.onMoveDown}
                 title="Move down in queue"
-                className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-30"
+                className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-200/80 hover:text-zinc-900 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
               >
                 <ArrowDown className="h-4 w-4" />
               </button>
@@ -239,8 +239,8 @@ export function EpisodeRow({
                 title={inQueue ? 'In Queue' : 'Add to Queue'}
                 className={`rounded-lg p-2 transition ${
                   inQueue
-                    ? 'text-indigo-400'
-                    : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                    ? 'text-indigo-600 dark:text-indigo-400'
+                    : 'text-zinc-500 hover:bg-zinc-200/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
                 }`}
               >
                 <ListPlus className="h-4 w-4" />
@@ -253,18 +253,20 @@ export function EpisodeRow({
               type="button"
               onClick={() => onRemoveDownload(episode.id)}
               title="Delete local download"
-              className="rounded-lg p-2 text-emerald-400 hover:bg-zinc-800 hover:text-red-400"
+              className="rounded-lg p-2 text-emerald-600 hover:bg-zinc-200/80 hover:text-red-600 dark:text-emerald-400 dark:hover:bg-zinc-800 dark:hover:text-red-400"
             >
               <Trash2 className="h-4 w-4" />
             </button>
           ) : downloadPct !== undefined ? (
-            <span className="px-2 font-mono text-xs text-indigo-400">{downloadPct}%</span>
+            <span className="px-2 font-mono text-xs text-indigo-600 dark:text-indigo-400">
+              {downloadPct}%
+            </span>
           ) : (
             <button
               type="button"
               onClick={() => onDownload(episode)}
               title="Download locally for offline playback"
-              className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-200/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
               <Download className="h-4 w-4" />
             </button>
@@ -276,8 +278,8 @@ export function EpisodeRow({
             title={played ? 'Mark as unplayed' : 'Mark as played'}
             className={`rounded-lg p-2 transition ${
               played
-                ? 'text-indigo-400 hover:bg-zinc-800'
-                : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                ? 'text-indigo-600 hover:bg-zinc-200/80 dark:text-indigo-400 dark:hover:bg-zinc-800'
+                : 'text-zinc-500 hover:bg-zinc-200/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
             }`}
           >
             <CheckCircle2 className="h-4 w-4" />
@@ -287,7 +289,7 @@ export function EpisodeRow({
             type="button"
             onClick={() => onDetectAds(episode, false)}
             title="Auto-detect ad segments"
-            className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-indigo-300"
+            className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-200/80 hover:text-indigo-600 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-indigo-300"
           >
             <Sparkles className="h-4 w-4" />
           </button>
@@ -298,8 +300,8 @@ export function EpisodeRow({
             title="Transcript & Ad Manager"
             className={`rounded-lg p-2 transition ${
               segmentsOpen
-                ? 'bg-amber-500/15 text-amber-300'
-                : 'text-zinc-500 hover:bg-zinc-800 hover:text-amber-300'
+                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'text-zinc-500 hover:bg-zinc-200/80 hover:text-amber-600 dark:hover:bg-zinc-800 dark:hover:text-amber-300'
             }`}
           >
             <Scissors className="h-4 w-4" />
@@ -310,7 +312,7 @@ export function EpisodeRow({
               type="button"
               onClick={queueControls.onRemove}
               title="Remove from queue"
-              className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-800 hover:text-red-400"
+              className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-200/80 hover:text-red-600 dark:hover:bg-zinc-800 dark:hover:text-red-400"
             >
               <X className="h-4 w-4" />
             </button>

@@ -86,14 +86,18 @@ export function QueuePage({
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-white">Up Next</h2>
-            <p className="text-sm text-zinc-400">Synced playback queue across your devices</p>
+            <h2 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+              Up Next
+            </h2>
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              Synced playback queue across your devices
+            </p>
           </div>
           {queueItems.length > 0 && (
             <button
               type="button"
               onClick={() => onUpdateQueue([])}
-              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-500"
+              className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs text-zinc-700 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-zinc-500"
             >
               Clear Queue
             </button>
@@ -101,15 +105,17 @@ export function QueuePage({
         </div>
 
         {queueItems.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 px-6 py-12 text-center">
-            <ListMusic className="mb-3 h-9 w-9 text-zinc-600" />
-            <h3 className="text-sm font-medium text-zinc-200">Your queue is empty</h3>
-            <p className="mt-1 text-xs text-zinc-500">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-300 bg-white/70 px-6 py-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
+            <ListMusic className="mb-3 h-9 w-9 text-zinc-400 dark:text-zinc-600" />
+            <h3 className="text-sm font-medium text-zinc-900 dark:text-zinc-200">
+              Your queue is empty
+            </h3>
+            <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-500">
               Add episodes from any podcast or from Continue Listening below.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/50">
+          <div className="divide-y divide-zinc-200 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xs dark:divide-zinc-800/80 dark:border-zinc-800 dark:bg-zinc-900/50 dark:shadow-none">
             {queueItems.map((ep, idx) => (
               <EpisodeRow
                 key={ep.id}
@@ -145,23 +151,23 @@ export function QueuePage({
       {/* Continue Listening (In Progress) */}
       <section className="space-y-4">
         <div className="flex items-center gap-2">
-          <Clock className="h-5 w-5 text-indigo-400" />
+          <Clock className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
           <div>
-            <h3 className="text-lg font-semibold tracking-tight text-white">
+            <h3 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-white">
               Continue Listening
             </h3>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-zinc-600 dark:text-zinc-400">
               Started episodes not yet finished ({inProgressItems.length})
             </p>
           </div>
         </div>
 
         {inProgressItems.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 px-5 py-8 text-center text-xs text-zinc-500">
+          <div className="rounded-xl border border-dashed border-zinc-300 bg-white/60 px-5 py-8 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/30">
             No other episodes in progress right now.
           </div>
         ) : (
-          <div className="divide-y divide-zinc-800/80 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/40">
+          <div className="divide-y divide-zinc-200 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xs dark:divide-zinc-800/80 dark:border-zinc-800 dark:bg-zinc-900/40 dark:shadow-none">
             {inProgressItems.map((ep) => (
               <EpisodeRow
                 key={ep.id}

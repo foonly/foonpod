@@ -58,7 +58,8 @@ fun EpisodeCard(
     val progress = if (durSec > 0.0 && !ep.isPlayed) (posSec / durSec).toFloat().coerceIn(0f, 1f) else 0f
     val remainingSec = (durSec - posSec).coerceAtLeast(0.0)
 
-    val cardColor = if (isCurrent) Color(0xFF1E1B4B) else MaterialTheme.colorScheme.surface
+    val semanticColors = LocalFoonpodColors.current
+    val cardColor = if (isCurrent) semanticColors.activeEpisodeContainer else MaterialTheme.colorScheme.surface
     val border = if (isCurrent) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
 
     Card(
@@ -107,19 +108,23 @@ fun EpisodeCard(
                         if (isCurrent) {
                             BadgePill(
                                 text = if (nowPlaying.isPlaying) "Now Playing" else "Active",
-                                bg = Color(0xFF4F46E5),
-                                fg = Color.White
+                                bg = MaterialTheme.colorScheme.primary,
+                                fg = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                         if (ep.isDownloaded) {
-                            BadgePill(text = "Local", bg = Color(0xFF064E3B), fg = Color(0xFF6EE7B7))
+                            BadgePill(
+                                text = "Local",
+                                bg = semanticColors.localBadgeBg,
+                                fg = semanticColors.localBadgeFg
+                            )
                         }
                         val adCount = ep.adSegmentCount ?: 0
                         if (adCount > 0) {
                             BadgePill(
                                 text = "$adCount ad skip",
-                                bg = Color(0xFF451A03),
-                                fg = Color(0xFFFCD34D),
+                                bg = semanticColors.adBadgeBg,
+                                fg = semanticColors.adBadgeFg,
                                 onClick = { segmentsOpen = !segmentsOpen }
                             )
                         }
@@ -200,7 +205,12 @@ fun EpisodeCard(
 
                 if (ep.isDownloaded) {
                     IconButton(onClick = { scope.launch { repository.deleteDownload(ep.episode.id) } }) {
-                        Icon(Icons.Default.DownloadDone, contentDescription = "Delete Download", tint = Color(0xFF34D399), modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Default.DownloadDone,
+                            contentDescription = "Delete Download",
+                            tint = semanticColors.downloadedIconTint,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 } else {
                     IconButton(onClick = { repository.enqueueDownload(ep.episode.id) }) {
@@ -247,7 +257,7 @@ fun EpisodeCard(
                     Icon(
                         Icons.Default.ContentCut,
                         contentDescription = "Manage Segments",
-                        tint = if (segmentsOpen) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (segmentsOpen) semanticColors.segmentsOpenTint else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -296,9 +306,9 @@ fun EpisodeCard(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         segments.forEach { seg ->
                             val (catLabel, catBg, catFg) = when (seg.category) {
-                                "inserted_ad" -> Triple("Inserted", Color(0xFF4C0519), Color(0xFFFDA4AF))
-                                "self_sponsor" -> Triple("Self-promo", Color(0xFF2E1065), Color(0xFFC4B5FD))
-                                else -> Triple("Host-read", Color(0xFF451A03), Color(0xFFFCD34D))
+                                "inserted_ad" -> Triple("Inserted", semanticColors.insertedBadgeBg, semanticColors.insertedBadgeFg)
+                                "self_sponsor" -> Triple("Self-promo", semanticColors.selfPromoBadgeBg, semanticColors.selfPromoBadgeFg)
+                                else -> Triple("Host-read", semanticColors.adBadgeBg, semanticColors.adBadgeFg)
                             }
                             Row(
                                 modifier = Modifier

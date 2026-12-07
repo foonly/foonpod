@@ -7,8 +7,31 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <title>Foonpod — Self-Hosted Podcast Player</title>
+    <script>
+      (function () {
+        var mode = 'system';
+        try {
+          var raw = localStorage.getItem('foonpod:prefs');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && (parsed.theme === 'dark' || parsed.theme === 'light' || parsed.theme === 'system')) {
+              mode = parsed.theme;
+            }
+          }
+        } catch (e) {}
+        var isDark =
+          mode === 'dark'
+            ? true
+            : mode === 'light'
+              ? false
+              : !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+        document.documentElement.classList.toggle('dark', isDark);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', isDark ? '#09090b' : '#fafafa');
+      })();
+    </script>
   </head>
-  <body class="bg-zinc-950 text-zinc-100 antialiased selection:bg-indigo-500/30">
+  <body class="bg-zinc-50 text-zinc-900 antialiased selection:bg-indigo-500/30 dark:bg-zinc-950 dark:text-zinc-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

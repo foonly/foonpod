@@ -33,9 +33,9 @@ class MainActivity : ComponentActivity() {
         playerBridge.connect()
 
         setContent {
-            FoonpodTheme {
+            val prefs by repository.prefs.prefsFlow.collectAsState(initial = AppPrefs())
+            FoonpodTheme(themeMode = prefs.themeMode) {
                 val session by repository.prefs.sessionFlow.collectAsState(initial = null)
-                val prefs by repository.prefs.prefsFlow.collectAsState(initial = AppPrefs())
                 val nowPlaying by playerBridge.state.collectAsState()
                 val podcasts by repository.dao.observeSubscribedPodcasts().collectAsState(initial = emptyList())
 
@@ -90,7 +90,9 @@ class MainActivity : ComponentActivity() {
                                         onForward30 = { playerBridge.forward30() },
                                         onCycleSpeed = { playerBridge.cycleSpeed() }
                                     )
-                                    NavigationBar {
+                                    NavigationBar(
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    ) {
                                         NavigationBarItem(
                                             selected = currentTab == 0 && selectedPodcast == null,
                                             onClick = { selectedPodcast = null; currentTab = 0 },

@@ -97,7 +97,7 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
 
   if (!currentEpisode) {
     return (
-      <footer className="flex h-20 items-center justify-center border-t border-zinc-800 bg-zinc-900/95 px-6 text-xs text-zinc-500">
+      <footer className="flex h-20 items-center justify-center border-t border-zinc-200 bg-white/95 px-6 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/95">
         Select an episode to start listening
       </footer>
     );
@@ -111,7 +111,7 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
   };
 
   return (
-    <footer className="relative border-t border-zinc-800 bg-zinc-900/95 backdrop-blur">
+    <footer className="relative border-t border-zinc-200 bg-white/95 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95">
       {showDrawer && utterances.length > 0 && (
         <TranscriptDrawer
           title={currentEpisode.title}
@@ -127,33 +127,37 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
           type="button"
           onClick={() => setShowDrawer(true)}
           title="Open full searchable transcript"
-          className="absolute -top-14 left-1/2 max-w-2xl -translate-x-1/2 rounded-xl border border-zinc-700/80 bg-zinc-950/90 px-4 py-2 text-center text-sm leading-snug text-zinc-100 shadow-2xl backdrop-blur transition hover:border-indigo-500/60"
+          className="absolute -top-14 left-1/2 max-w-2xl -translate-x-1/2 rounded-xl border border-zinc-300 bg-white/95 px-4 py-2 text-center text-sm leading-snug text-zinc-900 shadow-2xl backdrop-blur transition hover:border-indigo-500/60 dark:border-zinc-700/80 dark:bg-zinc-950/90 dark:text-zinc-100"
         >
           {activeCaption}
         </button>
       )}
 
       {skippedBanner && (
-        <div className="absolute -top-11 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-500/30 bg-zinc-900 px-4 py-1.5 text-xs text-amber-200 shadow-lg">
-          <FastForward className="h-3.5 w-3.5 text-amber-400" />
+        <div className="absolute -top-11 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-500/40 bg-amber-50 px-4 py-1.5 text-xs text-amber-900 shadow-lg dark:border-amber-500/30 dark:bg-zinc-900 dark:text-amber-200">
+          <FastForward className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
           <span>
             Skipped {skippedBanner.label} ({formatTime(skippedBanner.fromSec)}–{formatTime(skippedBanner.toSec)})
           </span>
           <button
             type="button"
             onClick={undoSkip}
-            className="font-semibold text-amber-400 hover:underline"
+            className="font-semibold text-amber-700 hover:underline dark:text-amber-400"
           >
             Undo
           </button>
-          <button type="button" onClick={dismissSkipBanner} className="text-zinc-500 hover:text-zinc-300">
+          <button
+            type="button"
+            onClick={dismissSkipBanner}
+            className="text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+          >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {/* Interactive progress bar with ad-segment overlays */}
-      <div className="relative h-1.5 w-full bg-zinc-800">
+      <div className="relative h-1.5 w-full bg-zinc-200 dark:bg-zinc-800">
         {(currentEpisode.segments ?? [])
           .filter((s) => s.kind === 'ad')
           .map((seg) => {
@@ -191,22 +195,24 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
             <img
               src={currentEpisode.image_url}
               alt=""
-              className="h-12 w-12 shrink-0 rounded-lg bg-zinc-800 object-cover"
+              className="h-12 w-12 shrink-0 rounded-lg bg-zinc-200 object-cover dark:bg-zinc-800"
             />
           ) : (
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-zinc-500">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-zinc-200 text-zinc-500 dark:bg-zinc-800">
               <Radio className="h-5 w-5" />
             </div>
           )}
           <div className="min-w-0">
-            <div className="truncate text-sm font-medium text-zinc-100">{currentEpisode.title}</div>
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
+            <div className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+              {currentEpisode.title}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
               <span className="truncate">{currentPodcast?.title || 'Podcast'}</span>
               <span
                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
                   isLocalSource
-                    ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-zinc-800 text-zinc-400'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-zinc-200/80 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
                 }`}
               >
                 {isLocalSource ? (
@@ -227,7 +233,7 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
             type="button"
             onClick={() => skipBy(-15)}
             title="Back 15s"
-            className="rounded-full p-2 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
+            className="rounded-full p-2 text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
           >
             <RotateCcw className="h-4 w-4" />
           </button>
@@ -242,7 +248,7 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
             type="button"
             onClick={() => skipBy(30)}
             title="Forward 30s"
-            className="rounded-full p-2 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
+            className="rounded-full p-2 text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
           >
             <RotateCw className="h-4 w-4" />
           </button>
@@ -250,7 +256,7 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
 
         {/* Time, Speed, Subtitles, Volume */}
         <div className="hidden flex-1 items-center justify-end gap-3 md:flex">
-          <span className="font-mono text-xs text-zinc-400">
+          <span className="font-mono text-xs text-zinc-600 dark:text-zinc-400">
             {formatTime(currentTime)} / {formatTime(maxDur)}
           </span>
           {utterances.length > 0 && (
@@ -261,8 +267,8 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
                 title={showCaptions ? 'Hide live subtitles' : 'Show live subtitles'}
                 className={`rounded-md border p-1.5 transition ${
                   showCaptions
-                    ? 'border-indigo-500 bg-indigo-500/20 text-indigo-300'
-                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white'
+                    ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                    : 'border-zinc-300 text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-500 dark:hover:text-white'
                 }`}
               >
                 <Captions className="h-4 w-4" />
@@ -273,8 +279,8 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
                 title="Open searchable transcript"
                 className={`rounded-md border p-1.5 transition ${
                   showDrawer
-                    ? 'border-indigo-500 bg-indigo-500/20 text-indigo-300'
-                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white'
+                    ? 'border-indigo-500 bg-indigo-500/15 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                    : 'border-zinc-300 text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-500 dark:hover:text-white'
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -284,12 +290,12 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
           <button
             type="button"
             onClick={nextRate}
-            className="rounded-md border border-zinc-700 px-2 py-1 font-mono text-xs text-zinc-300 hover:border-zinc-500 hover:text-white"
+            className="rounded-md border border-zinc-300 px-2 py-1 font-mono text-xs text-zinc-700 hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-zinc-500 dark:hover:text-white"
           >
             {playbackRate}x
           </button>
           <div className="flex items-center gap-2">
-            <Volume2 className="h-4 w-4 text-zinc-400" />
+            <Volume2 className="h-4 w-4 text-zinc-500 dark:text-zinc-400" />
             <input
               type="range"
               min={0}
@@ -298,7 +304,7 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
               value={volume}
               onChange={(e) => setVolume(Number(e.target.value))}
               aria-label="Volume"
-              className="w-20 accent-indigo-500"
+              className="w-20 accent-indigo-600 dark:accent-indigo-500"
             />
           </div>
         </div>

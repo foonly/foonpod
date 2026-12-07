@@ -616,6 +616,45 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "appearance") {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Appearance", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Follow system theme (defaults to dark), or pick a mode manually.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            Triple("system", "System", Icons.Default.BrightnessAuto),
+                            Triple("light", "Light", Icons.Default.LightMode),
+                            Triple("dark", "Dark", Icons.Default.DarkMode)
+                        ).forEach { (mode, label, icon) ->
+                            FilterChip(
+                                selected = prefs.themeMode == mode,
+                                onClick = { scope.launch { repository.prefs.setThemeMode(mode) } },
+                                label = { Text(label) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "ad_skip") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
