@@ -4,6 +4,20 @@ Version 1.2.0
 
 Self-hosted podcast metadata & sync server (**Go + SQLite**) with a **TypeScript / React PWA** desktop client and a native **Kotlin / Jetpack Compose / Media3 Android & Android Auto** app.
 
+## Screenshots
+
+### Web (PWA)
+
+| Library | Up Next Queue | Live Transcript |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/web-library.webp" alt="Foonpod Web Library" width="280" /> | <img src="docs/screenshots/web-queue.webp" alt="Foonpod Web Up Next Queue" width="280" /> | <img src="docs/screenshots/web-transcript.webp" alt="Foonpod Web Player with Transcript" width="280" /> |
+
+### Android
+
+| Library | Episodes & Ad-Skip | Player & Transcript |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/android-library.webp" alt="Foonpod Android Library" width="240" /> | <img src="docs/screenshots/android-episodes.webp" alt="Foonpod Android Episodes" width="240" /> | <img src="docs/screenshots/android-player.webp" alt="Foonpod Android Player with Transcript" width="240" /> |
+
 ## Architecture
 
 - **`server/`**: Pure-Go single binary (`modernc.org/sqlite`, `chi`, `gofeed`, zero CGO). Manages subscriptions, background RSS polling (ETag / `If-Modified-Since`), Last-Write-Wins delta sync (`/api/v1/sync`), synced playback queue, episode skip-segments (`ad` / `chapter`), and a Range-aware CORS pass-through audio stream proxy.
