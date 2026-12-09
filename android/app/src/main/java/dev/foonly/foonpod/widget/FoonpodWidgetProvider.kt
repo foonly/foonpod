@@ -8,19 +8,29 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
-import coil.ImageLoader
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionToken
+import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.google.common.util.concurrent.ListenableFuture
 import dev.foonly.foonpod.FoonpodApp
 import dev.foonly.foonpod.MainActivity
 import dev.foonly.foonpod.R
 import dev.foonly.foonpod.playback.FoonpodMediaLibraryService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class FoonpodWidgetProvider : AppWidgetProvider() {
 
@@ -34,27 +44,81 @@ class FoonpodWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        when (intent.action) {
-            ACTION_PLAY_PAUSE,
-            ACTION_REWIND_15,
-            ACTION_FORWARD_30 -> {
-                val svcIntent = Intent(context, FoonpodMediaLibraryService::class.java).apply {
-                    action = intent.action
-                }
-                if (intent.action == ACTION_PLAY_PAUSE) {
-                    ContextCompat.startForegroundService(context, svcIntent)
-                } else {
-                    try {
-                        context.startService(svcIntent)
-                    } catch (_: IllegalStateException) {
-                        ContextCompat.startForegroundService(context, svcIntent)
-                    }
-                }
+        val sessionAction = when (intent.action) {
+            ACTION_PLAY_PAUSE -> FoonpodMediaLibraryService.ACTION_WIDGET_PLAY_PAUSE
+            ACTION_REWIND_15 -> FoonpodMediaLibraryService.ACTION_REWIND_15
+            ACTION_FORWARD_30 -> FoonpodMediaLibraryService.ACTION_FORWARD_30
+            else -> return
+        }
+        val appCtx = context.applicationContext
+        val pendingResult = goAsync()
+        dispatchToMediaService(appCtx, sessionAction, pendingResult)
+    }
+
+    private fun dispatchToMediaService(
+        appCtx: Context,
+        sessionAction: String,
+        pendingResult: PendingResult
+    ) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        val mainExecutor = ContextCompat.getMainExecutor(appCtx)
+        val finished = AtomicBoolean(false)
+        var controllerFuture: ListenableFuture<MediaController>? = null
+
+        fun finishOnce() {
+            if (!finished.compareAndSet(false, true)) return
+            mainHandler.removeCallbacksAndMessages(null)
+            controllerFuture?.let { future ->
+                runCatching { MediaController.releaseFuture(future) }
             }
+            controllerFuture = null
+            runCatching { pendingResult.finish() }
+        }
+
+        // Safety timeout so BroadcastReceiver never hits the 10s ANR window
+        mainHandler.postDelayed({ finishOnce() }, 6_000L)
+
+        try {
+            val token = SessionToken(
+                appCtx,
+                ComponentName(appCtx, FoonpodMediaLibraryService::class.java)
+            )
+            val future = MediaController.Builder(appCtx, token).buildAsync()
+            controllerFuture = future
+            future.addListener({
+                if (finished.get()) return@addListener
+                val controller = try {
+                    future.get()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to connect MediaController from widget", e)
+                    finishOnce()
+                    return@addListener
+                }
+                val cmdFuture = controller.sendCustomCommand(
+                    SessionCommand(sessionAction, Bundle.EMPTY),
+                    Bundle.EMPTY
+                )
+                cmdFuture.addListener({
+                    // If playback just started, keep the controller bound briefly so
+                    // Media3's MediaNotificationManager finishes promoting to foreground
+                    // before this temporary client unbinds.
+                    val needsHandoff = sessionAction == FoonpodMediaLibraryService.ACTION_WIDGET_PLAY_PAUSE &&
+                        controller.playWhenReady
+                    if (needsHandoff) {
+                        mainHandler.postDelayed({ finishOnce() }, 500L)
+                    } else {
+                        finishOnce()
+                    }
+                }, mainExecutor)
+            }, mainExecutor)
+        } catch (e: Exception) {
+            Log.w(TAG, "Widget command dispatch failed", e)
+            finishOnce()
         }
     }
 
     companion object {
+        private const val TAG = "FoonpodWidgetProvider"
         const val ACTION_PLAY_PAUSE = "dev.foonly.foonpod.widget.PLAY_PAUSE"
         const val ACTION_REWIND_15 = "dev.foonly.foonpod.widget.REWIND_15"
         const val ACTION_FORWARD_30 = "dev.foonly.foonpod.widget.FORWARD_30"
@@ -71,7 +135,10 @@ data class WidgetPlaybackState(
 )
 
 object FoonpodWidgetUpdater {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w("FoonpodWidgetUpdater", "Widget update failed", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     @Volatile
     private var cachedArtUrl: String = ""
@@ -138,7 +205,7 @@ object FoonpodWidgetUpdater {
             return cachedArtBitmap
         }
         return try {
-            val loader = ImageLoader(context)
+            val loader = Coil.imageLoader(context)
             val req = ImageRequest.Builder(context)
                 .data(url)
                 .size(512, 256)
