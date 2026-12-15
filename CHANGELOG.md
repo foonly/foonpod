@@ -1,5 +1,11 @@
 # Changelog
 
+### 1.3.1 (2026-12-15)
+
+#### Bug Fixes
+
+- android: upgrade http artwork URLs to https for Coil and MediaMetadata (3718c89)
+
 ## 1.3.0 (2026-12-15)
 
 #### Features
