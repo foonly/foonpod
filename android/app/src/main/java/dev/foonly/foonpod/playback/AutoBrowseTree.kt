@@ -35,7 +35,7 @@ object AutoBrowseTree {
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST)
             .apply {
                 if (podcast.imageUrl.isNotBlank()) {
-                    setArtworkUri(Uri.parse(podcast.imageUrl))
+                    setArtworkUri(Uri.parse(upgradeArtworkScheme(podcast.imageUrl)))
                 }
             }
             .build()
@@ -70,7 +70,7 @@ object AutoBrowseTree {
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
             .apply {
                 if (details.artworkUrl.isNotBlank()) {
-                    setArtworkUri(Uri.parse(details.artworkUrl))
+                    setArtworkUri(Uri.parse(upgradeArtworkScheme(details.artworkUrl)))
                 }
             }
             .build()
@@ -81,6 +81,9 @@ object AutoBrowseTree {
             .setMediaMetadata(meta)
             .build()
     }
+
+    private fun upgradeArtworkScheme(url: String): String =
+        if (url.startsWith("http://", ignoreCase = true)) "https://" + url.substring(7) else url
 
     fun extractEpisodeId(mediaId: String): String =
         mediaId.removePrefix(EPISODE_PREFIX)
