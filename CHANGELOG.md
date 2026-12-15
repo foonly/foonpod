@@ -1,5 +1,17 @@
 # Changelog
 
+### 1.2.1 (2026-12-10)
+
+#### Bug Fixes
+
+- android: use main executor and auto-reconnect in PlayerControllerBridge (b0e0ce4)
+- android: dispatch widget playback via MediaController to prevent FGS timeout crashes (93b497f)
+- android: harden media service session, wake lock, and Bluetooth resumption (f423c6a)
+
+#### Documentation
+
+- add Web and Android screenshots to README (069ee19)
+
 ## 1.2.0 (2026-12-07)
 
 #### Features

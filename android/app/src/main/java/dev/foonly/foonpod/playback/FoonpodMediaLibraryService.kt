@@ -3,10 +3,12 @@ package dev.foonly.foonpod.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,12 +22,13 @@ import dev.foonly.foonpod.FoonpodApp
 import dev.foonly.foonpod.MainActivity
 import dev.foonly.foonpod.R
 import dev.foonly.foonpod.data.FoonpodRepository
-import dev.foonly.foonpod.widget.FoonpodWidgetProvider
 import dev.foonly.foonpod.widget.FoonpodWidgetUpdater
 import dev.foonly.foonpod.widget.WidgetPlaybackState
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,7 +44,12 @@ import kotlin.math.abs
 @OptIn(UnstableApi::class)
 class FoonpodMediaLibraryService : MediaLibraryService() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled coroutine error in FoonpodMediaLibraryService", throwable)
+    }
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + serviceExceptionHandler
+    )
     private lateinit var repository: FoonpodRepository
     private lateinit var player: ExoPlayer
     private var mediaLibrarySession: MediaLibrarySession? = null
@@ -56,6 +64,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     private val cmdRewind15 = SessionCommand(ACTION_REWIND_15, Bundle.EMPTY)
     private val cmdForward30 = SessionCommand(ACTION_FORWARD_30, Bundle.EMPTY)
     private val cmdCycleSpeed = SessionCommand(ACTION_CYCLE_SPEED, Bundle.EMPTY)
+    private val cmdWidgetPlayPause = SessionCommand(ACTION_WIDGET_PLAY_PAUSE, Bundle.EMPTY)
 
     override fun onCreate() {
         super.onCreate()
@@ -69,6 +78,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(15_000L)
             .setSeekForwardIncrementMs(30_000L)
             .build()
@@ -86,6 +96,12 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                     persistCurrentPosition(played = true, triggerSync = true)
                 }
                 pushWidgetUpdate()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.w(TAG, "ExoPlayer error (${error.errorCodeName}): ${error.message}", error)
+                persistCurrentPosition(played = false, triggerSync = true)
+                pushWidgetUpdate(forcePlaying = false)
             }
 
             override fun onPositionDiscontinuity(
@@ -130,6 +146,13 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
             }
         })
 
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                Log.w(TAG, "Foreground service start not allowed from background")
+                pushWidgetUpdate(forcePlaying = false)
+            }
+        })
+
         // Apply saved playback speed
         serviceScope.launch {
             val prefs = repository.prefs.getPrefs()
@@ -146,62 +169,52 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
         )
 
         val customButtons = buildCustomButtons()
-        mediaLibrarySession = MediaLibrarySession.Builder(this, player, LibraryCallback())
+        val session = MediaLibrarySession.Builder(this, player, LibraryCallback())
             .setSessionActivity(sessionActivityIntent)
             .setCustomLayout(customButtons)
             .build()
+        mediaLibrarySession = session
+        addSession(session)
 
         startPlaybackMonitorLoop()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            FoonpodWidgetProvider.ACTION_PLAY_PAUSE -> handleWidgetPlayPause()
-            FoonpodWidgetProvider.ACTION_REWIND_15 -> {
-                if (player.currentMediaItem != null) {
-                    player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L))
-                    persistCurrentPosition(played = false, triggerSync = true)
-                    pushWidgetUpdate()
-                }
-            }
-            FoonpodWidgetProvider.ACTION_FORWARD_30 -> {
-                if (player.currentMediaItem != null) {
-                    val maxDur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
-                    player.seekTo((player.currentPosition + 30_000L).coerceAtMost(maxDur))
-                    persistCurrentPosition(played = false, triggerSync = true)
-                    pushWidgetUpdate()
-                }
-            }
+    private suspend fun loadResumableEpisode(): Pair<MediaItem, Long>? {
+        val details = repository.dao.getInProgressEpisodes().firstOrNull()
+            ?: repository.dao.getQueueEpisodes().firstOrNull()
+            ?: return null
+        val session = repository.prefs.getSession()
+        val epId = details.episode.id
+        val streamUrl = session?.let {
+            "${it.serverUrl.trimEnd('/')}/api/v1/episodes/$epId/stream?token=${android.net.Uri.encode(it.token)}"
         }
-        return super.onStartCommand(intent, flags, startId)
+        val item = AutoBrowseTree.episodeItem(details, streamUrl)
+        val resumeMs = (details.resumePositionSec * 1000.0).toLong().coerceAtLeast(0L)
+        return item to resumeMs
     }
 
-    private fun handleWidgetPlayPause() {
+    private suspend fun handleWidgetPlayPause() {
         if (player.currentMediaItem != null) {
-            if (player.isPlaying) player.pause() else player.play()
+            if (player.isPlaying) {
+                player.pause()
+            } else {
+                if (player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                player.play()
+            }
             pushWidgetUpdate()
             return
         }
         // Cold start from widget: resume latest in-progress episode or top of Up Next
-        serviceScope.launch {
-            val details = repository.dao.getInProgressEpisodes().firstOrNull()
-                ?: repository.dao.getQueueEpisodes().firstOrNull()
-                ?: return@launch
-            val session = repository.prefs.getSession()
-            val epId = details.episode.id
-            val streamUrl = session?.let {
-                "${it.serverUrl.trimEnd('/')}/api/v1/episodes/$epId/stream?token=${android.net.Uri.encode(it.token)}"
-            }
-            val item = AutoBrowseTree.episodeItem(details, streamUrl)
-            player.setMediaItem(item)
-            player.prepare()
-            val resumeMs = ((details.resumePositionSec ?: 0.0) * 1000.0).toLong()
-            if (resumeMs > 2000L) {
-                player.seekTo(resumeMs)
-            }
-            player.play()
-            pushWidgetUpdate(forcePlaying = true)
+        val (item, resumeMs) = loadResumableEpisode() ?: return
+        player.setMediaItem(item)
+        player.prepare()
+        if (resumeMs > 2000L) {
+            player.seekTo(resumeMs)
         }
+        player.play()
+        pushWidgetUpdate(forcePlaying = true)
     }
 
     private fun pushWidgetUpdate(forcePlaying: Boolean? = null) {
@@ -238,8 +251,12 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     override fun onDestroy() {
         persistCurrentPositionDetached(played = false)
         pushWidgetUpdate(forcePlaying = false)
-        mediaLibrarySession?.release()
+        mediaLibrarySession?.let { session ->
+            removeSession(session)
+            session.release()
+        }
         mediaLibrarySession = null
+        clearListener()
         player.release()
         serviceScope.cancel()
         super.onDestroy()
@@ -268,46 +285,52 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
             var ticks = 0
             while (isActive) {
                 delay(500L)
-                if (!player.isPlaying) continue
-                val epId = currentEpisodeId() ?: continue
-                activeEpisodeId = epId
-                activePositionMs = player.currentPosition.coerceAtLeast(0L)
-                val dur = player.duration
-                if (dur > 0L && dur != C.TIME_UNSET) {
-                    activeDurationMs = dur
-                }
+                try {
+                    if (!player.isPlaying) continue
+                    val epId = currentEpisodeId() ?: continue
+                    activeEpisodeId = epId
+                    activePositionMs = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration
+                    if (dur > 0L && dur != C.TIME_UNSET) {
+                        activeDurationMs = dur
+                    }
 
-                // Check ad-segment auto-skip
-                val prefs = repository.prefs.getPrefs()
-                if (prefs.autoSkipAds) {
-                    val segments = repository.dao.getSegmentsForEpisode(epId)
-                    val targetMs = adSkipper.findSkipTargetMs(
-                        episodeId = epId,
-                        positionMs = player.currentPosition,
-                        segments = segments,
-                        autoSkipEnabled = true,
-                        skipHostRead = prefs.skipHostRead,
-                        skipInsertedAd = prefs.skipInsertedAd,
-                        skipSelfSponsor = prefs.skipSelfSponsor
-                    )
-                    if (targetMs != null) {
-                        player.seekTo(targetMs)
-                        if (prefs.adSkipSound) {
-                            AdSkipSoundPlayer.play()
+                    // Check ad-segment auto-skip
+                    val prefs = repository.prefs.getPrefs()
+                    if (prefs.autoSkipAds) {
+                        val segments = repository.dao.getSegmentsForEpisode(epId)
+                        val targetMs = adSkipper.findSkipTargetMs(
+                            episodeId = epId,
+                            positionMs = player.currentPosition,
+                            segments = segments,
+                            autoSkipEnabled = true,
+                            skipHostRead = prefs.skipHostRead,
+                            skipInsertedAd = prefs.skipInsertedAd,
+                            skipSelfSponsor = prefs.skipSelfSponsor
+                        )
+                        if (targetMs != null) {
+                            player.seekTo(targetMs)
+                            if (prefs.adSkipSound) {
+                                AdSkipSoundPlayer.play()
+                            }
+                            pushWidgetUpdate()
                         }
+                    }
+
+                    // Update widget every 5s, persist to Room every 15s, and push to server every 30s while playing
+                    ticks++
+                    if (ticks % 10 == 0) {
                         pushWidgetUpdate()
                     }
-                }
-
-                // Update widget every 5s, persist to Room every 15s, and push to server every 30s while playing
-                ticks++
-                if (ticks % 10 == 0) {
-                    pushWidgetUpdate()
-                }
-                if (ticks % 30 == 0) {
-                    val shouldPush = (ticks % 60 == 0)
-                    if (ticks >= 60) ticks = 0
-                    persistCurrentPosition(played = false, triggerSync = shouldPush)
+                    if (ticks % 30 == 0) {
+                        val shouldPush = (ticks % 60 == 0)
+                        if (ticks >= 60) ticks = 0
+                        persistCurrentPosition(played = false, triggerSync = shouldPush)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Playback monitor tick failed", e)
                 }
             }
         }
@@ -393,6 +416,7 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                 .add(cmdRewind15)
                 .add(cmdForward30)
                 .add(cmdCycleSpeed)
+                .add(cmdWidgetPlayPause)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -406,16 +430,26 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
             args: Bundle
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
+                ACTION_WIDGET_PLAY_PAUSE -> {
+                    return serviceScope.future {
+                        handleWidgetPlayPause()
+                        SessionResult(SessionResult.RESULT_SUCCESS)
+                    }
+                }
                 ACTION_REWIND_15 -> {
-                    player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L))
-                    persistCurrentPosition(played = false, triggerSync = true)
-                    pushWidgetUpdate()
+                    if (player.currentMediaItem != null) {
+                        player.seekTo((player.currentPosition - 15_000L).coerceAtLeast(0L))
+                        persistCurrentPosition(played = false, triggerSync = true)
+                        pushWidgetUpdate()
+                    }
                 }
                 ACTION_FORWARD_30 -> {
-                    val maxDur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
-                    player.seekTo((player.currentPosition + 30_000L).coerceAtMost(maxDur))
-                    persistCurrentPosition(played = false, triggerSync = true)
-                    pushWidgetUpdate()
+                    if (player.currentMediaItem != null) {
+                        val maxDur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                        player.seekTo((player.currentPosition + 30_000L).coerceAtMost(maxDur))
+                        persistCurrentPosition(played = false, triggerSync = true)
+                        pushWidgetUpdate()
+                    }
                 }
                 ACTION_CYCLE_SPEED -> {
                     val speeds = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
@@ -426,6 +460,19 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                 }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future {
+            val (item, resumeMs) = loadResumableEpisode()
+                ?: throw UnsupportedOperationException("No resumable episode available")
+            MediaSession.MediaItemsWithStartPosition(
+                listOf(item),
+                0,
+                if (resumeMs > 2000L) resumeMs else 0L
+            )
         }
 
         override fun onGetLibraryRoot(
@@ -538,8 +585,10 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     }
 
     companion object {
+        private const val TAG = "FoonpodMediaService"
         const val ACTION_REWIND_15 = "dev.foonly.foonpod.REWIND_15"
         const val ACTION_FORWARD_30 = "dev.foonly.foonpod.FORWARD_30"
         const val ACTION_CYCLE_SPEED = "dev.foonly.foonpod.CYCLE_SPEED"
+        const val ACTION_WIDGET_PLAY_PAUSE = "dev.foonly.foonpod.WIDGET_PLAY_PAUSE"
     }
 }
