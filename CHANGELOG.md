@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 (2026-12-15)
+
+#### Features
+
+- add synced playback activity markers with jump-back UI and retention (0c44976)
+
+#### Documentation
+
+- README: clean up markdown table formatting and styling (c0bb8a7)
+
 ### 1.2.1 (2026-12-10)
 
 #### Bug Fixes
