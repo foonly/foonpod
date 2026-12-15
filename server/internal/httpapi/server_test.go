@@ -501,3 +501,137 @@ func TestSubscriptionEpisodeFilters(t *testing.T) {
 		t.Fatalf("expected filters in sync delta, got %+v", delta.Podcasts)
 	}
 }
+
+func TestActivityEventsAndRetention(t *testing.T) {
+	_, router := setupTestServer(t)
+
+	// Register Device 1 (Web)
+	rec1 := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+		"username":    "caruser",
+		"password":    "supersecret",
+		"device_name": "Firefox Desktop",
+		"platform":    "web",
+	})
+	if rec1.Code != http.StatusCreated {
+		t.Fatalf("register failed: %d %s", rec1.Code, rec1.Body.String())
+	}
+	var dev1 struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec1.Body.Bytes(), &dev1)
+
+	// Login Device 2 (Android)
+	rec2 := doJSON(t, router, http.MethodPost, "/api/v1/auth/login", "", map[string]string{
+		"username":    "caruser",
+		"password":    "supersecret",
+		"device_name": "Pixel 8",
+		"platform":    "android",
+	})
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", rec2.Code, rec2.Body.String())
+	}
+	var dev2 struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(rec2.Body.Bytes(), &dev2)
+
+	// Default settings should be 30 days
+	stRec := doJSON(t, router, http.MethodGet, "/api/v1/settings", dev1.Token, nil)
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("get settings failed: %d", stRec.Code)
+	}
+	var st db.UserSettings
+	_ = json.Unmarshal(stRec.Body.Bytes(), &st)
+	if st.ActivityRetentionDays != 30 {
+		t.Fatalf("expected default retention 30, got %d", st.ActivityRetentionDays)
+	}
+
+	now := time.Now().UTC()
+	recentTS := now.Add(-1 * time.Hour).Format(time.RFC3339Nano)
+	oldTS := now.AddDate(0, 0, -10).Format(time.RFC3339Nano)
+	expiredTS := now.AddDate(0, 0, -45).Format(time.RFC3339Nano)
+
+	// Device 2 pushes events via /sync (episode ID does not need to exist in episodes table)
+	syncPush := doJSON(t, router, http.MethodPost, "/api/v1/sync", dev2.Token, map[string]any{
+		"activity_events": []map[string]any{
+			{
+				"id":            "ev-recent-start",
+				"episode_id":    "ep-independent-1",
+				"episode_title": "Morning News",
+				"podcast_title": "Daily Pod",
+				"event_type":    "play_start",
+				"position_sec":  125.5,
+				"occurred_at":   recentTS,
+				"source":        "bluetooth",
+			},
+			{
+				"id":            "ev-old-start",
+				"episode_id":    "ep-independent-1",
+				"episode_title": "Morning News",
+				"podcast_title": "Daily Pod",
+				"event_type":    "play_start",
+				"position_sec":  10.0,
+				"occurred_at":   oldTS,
+				"source":        "app",
+			},
+			{
+				"id":            "ev-expired",
+				"episode_id":    "ep-independent-1",
+				"episode_title": "Morning News",
+				"podcast_title": "Daily Pod",
+				"event_type":    "play_start",
+				"position_sec":  0,
+				"occurred_at":   expiredTS,
+				"source":        "app",
+			},
+		},
+	})
+	if syncPush.Code != http.StatusOK {
+		t.Fatalf("sync push failed: %d %s", syncPush.Code, syncPush.Body.String())
+	}
+
+	// Device 1 syncs and receives the 2 non-expired events (the 45-day old one was dropped)
+	syncPull := doJSON(t, router, http.MethodPost, "/api/v1/sync", dev1.Token, map[string]any{})
+	var delta db.SyncDeltaResult
+	_ = json.Unmarshal(syncPull.Body.Bytes(), &delta)
+	if len(delta.ActivityEvents) != 2 {
+		t.Fatalf("expected 2 activity events, got %d: %+v", len(delta.ActivityEvents), delta.ActivityEvents)
+	}
+	if delta.ActivityEvents[0].ID != "ev-recent-start" || delta.ActivityEvents[0].DeviceName != "Pixel 8" || delta.ActivityEvents[0].Source != "bluetooth" {
+		t.Fatalf("unexpected first activity event: %+v", delta.ActivityEvents[0])
+	}
+
+	// Reduce retention to 7 days -> should immediately prune the 10-day-old event
+	updRec := doJSON(t, router, http.MethodPut, "/api/v1/settings", dev1.Token, map[string]any{
+		"activity_retention_days": 7,
+	})
+	if updRec.Code != http.StatusOK {
+		t.Fatalf("update settings failed: %d %s", updRec.Code, updRec.Body.String())
+	}
+
+	listRec := doJSON(t, router, http.MethodGet, "/api/v1/activity?episode_id=ep-independent-1", dev1.Token, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list activity failed: %d", listRec.Code)
+	}
+	var listResp struct {
+		Events []db.ActivityEvent `json:"events"`
+	}
+	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
+	if len(listResp.Events) != 1 || listResp.Events[0].ID != "ev-recent-start" {
+		t.Fatalf("expected only recent event after retention reduction, got %+v", listResp.Events)
+	}
+
+	// Clear all activity
+	clrRec := doJSON(t, router, http.MethodDelete, "/api/v1/activity", dev1.Token, nil)
+	if clrRec.Code != http.StatusOK {
+		t.Fatalf("clear activity failed: %d", clrRec.Code)
+	}
+	listRec2 := doJSON(t, router, http.MethodGet, "/api/v1/activity", dev1.Token, nil)
+	var listResp2 struct {
+		Events []db.ActivityEvent `json:"events"`
+	}
+	_ = json.Unmarshal(listRec2.Body.Bytes(), &listResp2)
+	if len(listResp2.Events) != 0 {
+		t.Fatalf("expected 0 events after clear, got %d", len(listResp2.Events))
+	}
+}

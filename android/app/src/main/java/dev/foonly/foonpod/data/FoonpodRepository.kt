@@ -14,6 +14,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 class FoonpodRepository(
     private val context: Context,
@@ -79,6 +81,30 @@ class FoonpodRepository(
         val queueUpdate = if (pendingQueueTs != null) {
             QueueUpdateDto(episodeIds = dao.getQueueIds(), updatedAt = pendingQueueTs)
         } else null
+        val pendingActivity = dao.getPendingActivityEvents()
+        val pendingActivityDtos = pendingActivity.map {
+            ActivityEventDto(
+                id = it.id,
+                episodeId = it.episodeId,
+                podcastId = it.podcastId,
+                episodeTitle = it.episodeTitle,
+                podcastTitle = it.podcastTitle,
+                eventType = it.eventType,
+                positionSec = it.positionSec,
+                occurredAt = it.occurredAt,
+                deviceId = it.deviceId,
+                deviceName = it.deviceName,
+                platform = it.platform,
+                source = it.source
+            )
+        }
+        val pendingSettingsTs = prefs.getPendingSettingsUpdatedAt()
+        val pendingSettings = if (pendingSettingsTs != null) {
+            UserSettingsDto(
+                activityRetentionDays = prefs.getPrefs().activityRetentionDays,
+                updatedAt = pendingSettingsTs
+            )
+        } else null
 
         val since = if (full) "" else prefs.getSyncCursor()
         val delta = api.sync(
@@ -87,7 +113,9 @@ class FoonpodRepository(
             req = SyncRequestDto(
                 since = since,
                 playbackUpdates = pendingPlayback,
-                queueUpdate = queueUpdate
+                queueUpdate = queueUpdate,
+                activityEvents = pendingActivityDtos,
+                userSettings = pendingSettings
             )
         )
 
@@ -177,6 +205,40 @@ class FoonpodRepository(
         if (pendingQueueTs != null && prefs.getPendingQueueUpdatedAt() == pendingQueueTs) {
             prefs.setPendingQueueUpdatedAt(null)
         }
+        if (pendingActivity.isNotEmpty()) {
+            dao.markActivityEventsSynced(pendingActivity.map { it.id })
+        }
+        if (pendingSettingsTs != null && prefs.getPendingSettingsUpdatedAt() == pendingSettingsTs) {
+            prefs.clearPendingSettingsUpdatedAt()
+        }
+        if (delta.userSettings != null && delta.userSettings.activityRetentionDays > 0 && prefs.getPendingSettingsUpdatedAt() == null) {
+            prefs.setActivityRetentionDays(delta.userSettings.activityRetentionDays)
+        }
+        if (delta.activityEvents.isNotEmpty()) {
+            dao.upsertActivityEvents(
+                delta.activityEvents.map {
+                    ActivityEventEntity(
+                        id = it.id,
+                        episodeId = it.episodeId,
+                        podcastId = it.podcastId,
+                        episodeTitle = it.episodeTitle,
+                        podcastTitle = it.podcastTitle,
+                        eventType = it.eventType,
+                        positionSec = it.positionSec,
+                        occurredAt = it.occurredAt,
+                        deviceId = it.deviceId,
+                        deviceName = it.deviceName,
+                        platform = it.platform,
+                        source = it.source,
+                        synced = true
+                    )
+                }
+            )
+        }
+        val retentionDays = prefs.getPrefs().activityRetentionDays
+        val cutoffIso = Instant.now().minus(retentionDays.toLong(), ChronoUnit.DAYS).toString()
+        dao.pruneActivityBefore(cutoffIso)
+
         if (prefs.getPendingQueueUpdatedAt() == null) {
             dao.replaceQueue(delta.queue)
         }
@@ -186,6 +248,88 @@ class FoonpodRepository(
             DownloadWorker.enqueueQueueAutoDownload(context)
         }
         true
+    }
+
+    fun recordActivityEvent(
+        episodeId: String,
+        eventType: String,
+        positionSec: Double,
+        source: String = "app"
+    ) {
+        val now = Instant.now().toString()
+        val id = UUID.randomUUID().toString()
+        val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" }
+        val pos = (kotlin.math.round(positionSec.coerceAtLeast(0.0) * 10.0) / 10.0)
+        appScope.launch {
+            val session = prefs.getSession()
+            val details = dao.getEpisodeWithDetails(episodeId)
+            val entity = ActivityEventEntity(
+                id = id,
+                episodeId = episodeId,
+                podcastId = details?.episode?.podcastId.orEmpty(),
+                episodeTitle = details?.episode?.title.orEmpty(),
+                podcastTitle = details?.podcastTitle.orEmpty(),
+                eventType = eventType,
+                positionSec = pos,
+                occurredAt = now,
+                deviceId = session?.deviceId.orEmpty(),
+                deviceName = deviceName,
+                platform = "android",
+                source = source,
+                synced = false
+            )
+            dao.upsertActivityEvent(entity)
+            if (session != null) {
+                runCatching {
+                    api.createActivity(
+                        serverUrl = session.serverUrl,
+                        token = session.token,
+                        events = listOf(
+                            ActivityEventDto(
+                                id = entity.id,
+                                episodeId = entity.episodeId,
+                                podcastId = entity.podcastId,
+                                episodeTitle = entity.episodeTitle,
+                                podcastTitle = entity.podcastTitle,
+                                eventType = entity.eventType,
+                                positionSec = entity.positionSec,
+                                occurredAt = entity.occurredAt,
+                                deviceId = entity.deviceId,
+                                deviceName = entity.deviceName,
+                                platform = entity.platform,
+                                source = entity.source
+                            )
+                        )
+                    )
+                    dao.markActivityEventsSynced(listOf(entity.id))
+                }
+            }
+        }
+    }
+
+    suspend fun updateActivityRetentionDays(days: Int) {
+        val clamped = days.coerceIn(1, 3650)
+        val now = Instant.now().toString()
+        prefs.setActivityRetentionDays(clamped, pendingUpdatedAt = now)
+        val cutoffIso = Instant.now().minus(clamped.toLong(), ChronoUnit.DAYS).toString()
+        dao.pruneActivityBefore(cutoffIso)
+        val session = prefs.getSession() ?: return
+        runCatching {
+            api.updateSettings(
+                serverUrl = session.serverUrl,
+                token = session.token,
+                settings = UserSettingsDto(activityRetentionDays = clamped, updatedAt = now)
+            )
+            if (prefs.getPendingSettingsUpdatedAt() == now) {
+                prefs.clearPendingSettingsUpdatedAt()
+            }
+        }
+    }
+
+    suspend fun clearActivityHistory() {
+        dao.clearActivityEvents()
+        val session = prefs.getSession() ?: return
+        runCatching { api.clearActivity(session.serverUrl, session.token) }
     }
 
     suspend fun savePlaybackProgress(

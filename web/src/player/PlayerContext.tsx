@@ -1,9 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { Episode, EpisodeSegment, PlaybackState, Podcast } from '../types';
+import type { ActivityEvent, Episode, EpisodeSegment, PlaybackState, Podcast } from '../types';
 import type { FoonpodClient } from '../api/client';
 import { getCachedAudioObjectUrl } from '../storage/audioCache';
-import { queuePendingPlayback, type SkipCategories } from '../storage/offlineStore';
+import {
+  queuePendingActivityEvent,
+  queuePendingPlayback,
+  type SkipCategories,
+} from '../storage/offlineStore';
 import { playAdSkipChime } from '../utils/adSkipSound';
+
+function newEventId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 interface SkippedBanner {
   label: string;
@@ -43,6 +54,7 @@ export function PlayerProvider({
   onPlaybackRateChange,
   onProgressSync,
   onEpisodeEnded,
+  onActivityEvent,
   children,
 }: {
   client: FoonpodClient;
@@ -54,6 +66,7 @@ export function PlayerProvider({
   onPlaybackRateChange: (rate: number) => void;
   onProgressSync: (state: PlaybackState, immediate?: boolean) => void;
   onEpisodeEnded: (episode: Episode) => void;
+  onActivityEvent: (event: ActivityEvent) => void;
   children: React.ReactNode;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -62,6 +75,8 @@ export function PlayerProvider({
   const reportTickCountRef = useRef<number>(0);
   const lastStateUpdatedAtRef = useRef<string>('');
   const skippedIdsRef = useRef<Set<string>>(new Set());
+  const isActivelyPlayingRef = useRef<boolean>(false);
+  const pendingStartPosRef = useRef<number | null>(null);
 
   const [currentEpisode, setCurrentEpisode] = useState<Episode | null>(null);
   const [currentPodcast, setCurrentPodcast] = useState<Podcast | null>(null);
@@ -75,6 +90,9 @@ export function PlayerProvider({
 
   const episodeRef = useRef<Episode | null>(null);
   episodeRef.current = currentEpisode;
+
+  const podcastRef = useRef<Podcast | null>(null);
+  podcastRef.current = currentPodcast;
 
   const autoSkipRef = useRef(autoSkipAds);
   autoSkipRef.current = autoSkipAds;
@@ -90,6 +108,32 @@ export function PlayerProvider({
 
   const onEpisodeEndedRef = useRef(onEpisodeEnded);
   onEpisodeEndedRef.current = onEpisodeEnded;
+
+  const onActivityEventRef = useRef(onActivityEvent);
+  onActivityEventRef.current = onActivityEvent;
+
+  const emitActivity = useCallback(
+    (eventType: 'play_start' | 'play_stop', positionSec: number, epOverride?: Episode, podOverride?: Podcast | null) => {
+      const ep = epOverride ?? episodeRef.current;
+      if (!ep) return;
+      const pod = podOverride !== undefined ? podOverride : podcastRef.current;
+      const ev: ActivityEvent = {
+        id: newEventId(),
+        episode_id: ep.id,
+        podcast_id: ep.podcast_id,
+        episode_title: ep.title,
+        podcast_title: pod?.title ?? '',
+        event_type: eventType,
+        position_sec: Math.max(0, Math.round(positionSec * 10) / 10),
+        occurred_at: new Date().toISOString(),
+        platform: 'web',
+        source: 'web',
+      };
+      queuePendingActivityEvent(ev);
+      onActivityEventRef.current(ev);
+    },
+    [],
+  );
 
   const reportProgress = useCallback((played = false, immediate = false) => {
     const ep = episodeRef.current;
@@ -117,11 +161,16 @@ export function PlayerProvider({
       // Save previous episode position before switching; mark as played if within 3 minutes of end
       if (episodeRef.current && episodeRef.current.id !== episode.id) {
         const prevEp = episodeRef.current;
+        const prevPod = podcastRef.current;
         const prevDur =
           Number.isFinite(audio.duration) && audio.duration > 0
             ? audio.duration
             : prevEp.duration_sec;
         const prevPos = audio.currentTime;
+        if (isActivelyPlayingRef.current) {
+          isActivelyPlayingRef.current = false;
+          emitActivity('play_stop', prevPos, prevEp, prevPod);
+        }
         const nearEnd =
           prevDur > 0 && prevPos >= prevDur * 0.5 && prevDur - prevPos <= 180;
         reportProgress(nearEnd, true);
@@ -146,6 +195,8 @@ export function PlayerProvider({
           : episode.playback_state && !episode.playback_state.played
             ? episode.playback_state.position_sec
             : 0;
+      pendingStartPosRef.current = resumePos;
+      isActivelyPlayingRef.current = false;
 
       const localUrl = await getCachedAudioObjectUrl(episode.id);
       if (localUrl) {
@@ -184,7 +235,7 @@ export function PlayerProvider({
         }
       }
     },
-    [client, playbackRate, reportProgress, volume],
+    [client, emitActivity, playbackRate, reportProgress, volume],
   );
 
   const togglePlay = useCallback(() => {
@@ -278,13 +329,33 @@ export function PlayerProvider({
     audio.preload = 'metadata';
     audioRef.current = audio;
 
-    const handlePlay = () => setIsPlaying(true);
+    const handlePlay = () => {
+      setIsPlaying(true);
+      if (!isActivelyPlayingRef.current) {
+        isActivelyPlayingRef.current = true;
+        const startPos = pendingStartPosRef.current ?? audio.currentTime;
+        pendingStartPosRef.current = null;
+        emitActivity('play_start', startPos);
+      }
+    };
     const handlePause = () => {
       setIsPlaying(false);
+      if (isActivelyPlayingRef.current) {
+        isActivelyPlayingRef.current = false;
+        emitActivity('play_stop', audio.currentTime);
+      }
       reportProgress(false, true);
     };
     const handleEnded = () => {
       setIsPlaying(false);
+      if (isActivelyPlayingRef.current) {
+        isActivelyPlayingRef.current = false;
+        const endPos =
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : audio.currentTime;
+        emitActivity('play_stop', endPos);
+      }
       reportProgress(true, true);
       if (episodeRef.current) {
         onEpisodeEndedRef.current(episodeRef.current);
@@ -359,7 +430,7 @@ export function PlayerProvider({
         URL.revokeObjectURL(objectUrlRef.current);
       }
     };
-  }, [reportProgress]);
+  }, [emitActivity, reportProgress]);
 
   // Flush current playback position with keepalive when closing or hiding the tab
   useEffect(() => {

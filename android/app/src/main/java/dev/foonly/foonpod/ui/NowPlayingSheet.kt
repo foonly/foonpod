@@ -6,11 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -50,6 +53,11 @@ fun NowPlayingSheet(
     val allSegments by repository.dao
         .observeSegmentsForEpisode(episodeId)
         .collectAsState(initial = emptyList())
+    val episodeActivity by repository.dao
+        .observeEpisodeActivity(episodeId, 100)
+        .collectAsState(initial = emptyList())
+    var activeSection by remember(episodeId) { mutableStateOf("transcript") }
+    var activityStartsOnly by remember(episodeId) { mutableStateOf(true) }
     val adSegments = remember(allSegments) {
         allSegments.filter { it.kind == "ad" }
     }
@@ -264,8 +272,119 @@ fun NowPlayingSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
-            // Transcript / Subtitles
-            if (utterances.isEmpty()) {
+            // Section Toggle: Transcript vs Activity
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = activeSection == "transcript",
+                    onClick = { activeSection = "transcript" },
+                    label = { Text("Transcript") }
+                )
+                FilterChip(
+                    selected = activeSection == "activity",
+                    onClick = { activeSection = "activity" },
+                    label = {
+                        val startsCount = episodeActivity.count { it.eventType == "play_start" }
+                        Text(if (startsCount > 0) "Activity ($startsCount)" else "Activity")
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.History,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
+                if (activeSection == "activity") {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { activityStartsOnly = !activityStartsOnly }) {
+                        Text(
+                            if (activityStartsOnly) "Starts only" else "All",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+
+            if (activeSection == "activity") {
+                val visibleActivity = remember(episodeActivity, activityStartsOnly) {
+                    if (activityStartsOnly) episodeActivity.filter { it.eventType == "play_start" }
+                    else episodeActivity
+                }
+                if (visibleActivity.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "No playback markers recorded for this episode yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(visibleActivity, key = { it.id }) { ev ->
+                            val isStart = ev.eventType == "play_start"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                                    .clickable { onSeekTo((ev.positionSec * 1000.0).toLong()) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isStart) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            else MaterialTheme.colorScheme.surfaceVariant
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isStart) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (isStart) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${if (isStart) "Started" else "Stopped"} at ${formatDuration(ev.positionSec)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        "${formatActivitySource(ev)} · ${formatActivityTime(ev.occurredAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    "Jump",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (utterances.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.Center

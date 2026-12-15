@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -177,12 +178,18 @@ class MainActivity : ComponentActivity() {
                                         NavigationBarItem(
                                             selected = currentTab == 2 && selectedPodcast == null,
                                             onClick = { selectedPodcast = null; currentTab = 2 },
-                                            icon = { Icon(Icons.Default.Explore, contentDescription = null) },
-                                            label = { Text("Discover") }
+                                            icon = { Icon(Icons.Default.History, contentDescription = null) },
+                                            label = { Text("Activity") }
                                         )
                                         NavigationBarItem(
                                             selected = currentTab == 3 && selectedPodcast == null,
                                             onClick = { selectedPodcast = null; currentTab = 3 },
+                                            icon = { Icon(Icons.Default.Explore, contentDescription = null) },
+                                            label = { Text("Discover") }
+                                        )
+                                        NavigationBarItem(
+                                            selected = currentTab == 4 && selectedPodcast == null,
+                                            onClick = { selectedPodcast = null; currentTab = 4 },
                                             icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                                             label = { Text("Settings") }
                                         )
@@ -223,7 +230,12 @@ class MainActivity : ComponentActivity() {
                                         onPlayOrToggle = { playOrToggle(it) },
                                         onSeekOrPlayAt = { ep, sec -> seekOrPlayAt(ep, sec) }
                                     )
-                                    currentTab == 2 -> DiscoverScreen(repository = repository)
+                                    currentTab == 2 -> ActivityScreen(
+                                        repository = repository,
+                                        retentionDays = prefs.activityRetentionDays,
+                                        onJumpToEpisode = { ep, sec -> seekOrPlayAt(ep, sec) }
+                                    )
+                                    currentTab == 3 -> DiscoverScreen(repository = repository)
                                     else -> SettingsScreen(
                                         session = session!!,
                                         prefs = prefs,

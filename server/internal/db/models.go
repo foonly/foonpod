@@ -110,3 +110,26 @@ type Invite struct {
 	UsedAt         *string `json:"used_at,omitempty"`
 	CreatedAt      string  `json:"created_at"`
 }
+
+const DefaultActivityRetentionDays = 30
+
+type UserSettings struct {
+	ActivityRetentionDays int    `json:"activity_retention_days"`
+	UpdatedAt             string `json:"updated_at"`
+}
+
+type ActivityEvent struct {
+	ID           string  `json:"id"`
+	EpisodeID    string  `json:"episode_id"`
+	PodcastID    string  `json:"podcast_id,omitempty"`
+	EpisodeTitle string  `json:"episode_title,omitempty"`
+	PodcastTitle string  `json:"podcast_title,omitempty"`
+	EventType    string  `json:"event_type"` // 'play_start' | 'play_stop'
+	PositionSec  float64 `json:"position_sec"`
+	OccurredAt   string  `json:"occurred_at"`
+	DeviceID     string  `json:"device_id,omitempty"`
+	DeviceName   string  `json:"device_name,omitempty"`
+	Platform     string  `json:"platform,omitempty"`
+	Source       string  `json:"source,omitempty"`
+	CreatedAt    string  `json:"created_at,omitempty"`
+}

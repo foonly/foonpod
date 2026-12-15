@@ -124,10 +124,35 @@ data class QueueUpdateDto(
 )
 
 @Serializable
+data class UserSettingsDto(
+    @SerialName("activity_retention_days") val activityRetentionDays: Int = 30,
+    @SerialName("updated_at") val updatedAt: String = ""
+)
+
+@Serializable
+data class ActivityEventDto(
+    val id: String,
+    @SerialName("episode_id") val episodeId: String,
+    @SerialName("podcast_id") val podcastId: String = "",
+    @SerialName("episode_title") val episodeTitle: String = "",
+    @SerialName("podcast_title") val podcastTitle: String = "",
+    @SerialName("event_type") val eventType: String,
+    @SerialName("position_sec") val positionSec: Double,
+    @SerialName("occurred_at") val occurredAt: String,
+    @SerialName("device_id") val deviceId: String = "",
+    @SerialName("device_name") val deviceName: String = "",
+    val platform: String = "",
+    val source: String = "",
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
 data class SyncRequestDto(
     val since: String = "",
     @SerialName("playback_updates") val playbackUpdates: List<PlaybackStateDto> = emptyList(),
-    @SerialName("queue_update") val queueUpdate: QueueUpdateDto? = null
+    @SerialName("queue_update") val queueUpdate: QueueUpdateDto? = null,
+    @SerialName("activity_events") val activityEvents: List<ActivityEventDto> = emptyList(),
+    @SerialName("user_settings") val userSettings: UserSettingsDto? = null
 )
 
 @Serializable
@@ -137,7 +162,9 @@ data class SyncResponseDto(
     val episodes: List<EpisodeDto> = emptyList(),
     @SerialName("playback_states") val playbackStates: List<PlaybackStateDto> = emptyList(),
     val queue: List<String> = emptyList(),
-    val segments: List<SegmentDto> = emptyList()
+    val segments: List<SegmentDto> = emptyList(),
+    @SerialName("activity_events") val activityEvents: List<ActivityEventDto> = emptyList(),
+    @SerialName("user_settings") val userSettings: UserSettingsDto? = null
 )
 
 @Serializable
@@ -176,6 +203,9 @@ data class UpdateEpisodeStateResponseDto(
 )
 
 @Serializable
+private data class CreateActivityRequestDto(val events: List<ActivityEventDto>)
+
+@Serializable
 private data class ErrorDto(val error: String = "Request failed")
 
 class FoonpodApi {
@@ -206,6 +236,20 @@ class FoonpodApi {
 
     suspend fun sync(serverUrl: String, token: String, req: SyncRequestDto): SyncResponseDto =
         executeJson(serverUrl, "/api/v1/sync", "POST", token, json.encodeToString(req))
+
+    suspend fun createActivity(serverUrl: String, token: String, events: List<ActivityEventDto>) {
+        val body = json.encodeToString(CreateActivityRequestDto(events))
+        executeRaw(serverUrl, "/api/v1/activity", "POST", token, body)
+    }
+
+    suspend fun clearActivity(serverUrl: String, token: String) {
+        executeRaw(serverUrl, "/api/v1/activity", "DELETE", token, null)
+    }
+
+    suspend fun updateSettings(serverUrl: String, token: String, settings: UserSettingsDto) {
+        val body = json.encodeToString(settings)
+        executeRaw(serverUrl, "/api/v1/settings", "PUT", token, body)
+    }
 
     suspend fun updateEpisodeState(
         serverUrl: String,

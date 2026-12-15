@@ -87,6 +87,12 @@ func (s *Server) Router() http.Handler {
 
 			r.Get("/queue", s.handleGetQueue)
 			r.Put("/queue", s.handleReplaceQueue)
+
+			r.Get("/activity", s.handleListActivity)
+			r.Post("/activity", s.handleCreateActivity)
+			r.Delete("/activity", s.handleClearActivity)
+			r.Get("/settings", s.handleGetSettings)
+			r.Put("/settings", s.handleUpdateSettings)
 		})
 	})
 
@@ -460,6 +466,8 @@ type syncRequest struct {
 		EpisodeIDs []string `json:"episode_ids"`
 		UpdatedAt  string   `json:"updated_at"`
 	} `json:"queue_update"`
+	ActivityEvents []db.ActivityEvent `json:"activity_events"`
+	UserSettings   *db.UserSettings   `json:"user_settings"`
 }
 
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
@@ -488,6 +496,20 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 			return
 		} else if applied {
 			s.autoEnqueueQueuedEpisodes(r.Context(), savedIDs)
+		}
+	}
+
+	if req.UserSettings != nil {
+		if _, _, err := s.Store.UpsertUserSettings(r.Context(), u.ID, *req.UserSettings); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	if len(req.ActivityEvents) > 0 {
+		if _, err := s.Store.InsertActivityEvents(r.Context(), u.ID, dev, req.ActivityEvents); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 	}
 
@@ -556,6 +578,85 @@ func (s *Server) handleReplaceQueue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"applied":     applied,
 		"episode_ids": ids,
+	})
+}
+
+func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	episodeID := r.URL.Query().Get("episode_id")
+	limit := 200
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	events, err := s.Store.ListActivityEvents(r.Context(), u.ID, episodeID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events": events,
+	})
+}
+
+func (s *Server) handleCreateActivity(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	dev := currentDevice(r.Context())
+	var req struct {
+		Events []db.ActivityEvent `json:"events"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	inserted, err := s.Store.InsertActivityEvents(r.Context(), u.ID, dev, req.Events)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"inserted": inserted,
+	})
+}
+
+func (s *Server) handleClearActivity(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	deleted, err := s.Store.DeleteUserActivityEvents(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted": deleted,
+	})
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	settings, err := s.Store.GetUserSettings(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	var req db.UserSettings
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	saved, applied, err := s.Store.UpsertUserSettings(r.Context(), u.ID, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied":  applied,
+		"settings": saved,
 	})
 }
 

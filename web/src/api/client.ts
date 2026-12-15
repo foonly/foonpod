@@ -1,4 +1,5 @@
 import type {
+  ActivityEvent,
   AdDetectMode,
   AdDetectionJob,
   AuthSession,
@@ -10,6 +11,7 @@ import type {
   Podcast,
   SearchResult,
   SyncResponse,
+  UserSettings,
 } from '../types';
 
 export class ApiError extends Error {
@@ -188,10 +190,49 @@ export class FoonpodClient {
     since?: string;
     playback_updates?: PlaybackState[];
     queue_update?: { episode_ids: string[]; updated_at: string } | null;
+    activity_events?: ActivityEvent[];
+    user_settings?: UserSettings | null;
   }): Promise<SyncResponse> {
     return this.request('/api/v1/sync', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  }
+
+  async listActivity(episodeId?: string, limit = 200): Promise<ActivityEvent[]> {
+    const params = new URLSearchParams();
+    if (episodeId) params.set('episode_id', episodeId);
+    if (limit) params.set('limit', String(limit));
+    const qs = params.toString();
+    const res = await this.request<{ events: ActivityEvent[] }>(
+      `/api/v1/activity${qs ? `?${qs}` : ''}`,
+    );
+    return res.events ?? [];
+  }
+
+  async createActivity(
+    events: ActivityEvent[],
+    options?: { keepalive?: boolean },
+  ): Promise<{ inserted: number }> {
+    return this.request('/api/v1/activity', {
+      method: 'POST',
+      body: JSON.stringify({ events }),
+      keepalive: options?.keepalive,
+    });
+  }
+
+  async clearActivity(): Promise<{ deleted: number }> {
+    return this.request('/api/v1/activity', { method: 'DELETE' });
+  }
+
+  async getSettings(): Promise<UserSettings> {
+    return this.request('/api/v1/settings');
+  }
+
+  async updateSettings(settings: UserSettings): Promise<{ applied: boolean; settings: UserSettings }> {
+    return this.request('/api/v1/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
     });
   }
 

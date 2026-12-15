@@ -1,8 +1,13 @@
 package dev.foonly.foonpod.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -60,6 +65,10 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     private var activeEpisodeId: String? = null
     private var activePositionMs: Long = 0L
     private var activeDurationMs: Long = 0L
+    private var wasActivelyPlaying: Boolean = false
+    private var lastRecordedEpisodeId: String? = null
+    private var lastTriggerSource: String? = null
+    private var lastTriggerSourceAtMs: Long = 0L
 
     private val cmdRewind15 = SessionCommand(ACTION_REWIND_15, Bundle.EMPTY)
     private val cmdForward30 = SessionCommand(ACTION_FORWARD_30, Bundle.EMPTY)
@@ -85,7 +94,33 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying) {
+                if (isPlaying && !wasActivelyPlaying) {
+                    wasActivelyPlaying = true
+                    val epId = currentEpisodeId()
+                    if (epId != null) {
+                        lastRecordedEpisodeId = epId
+                        val posMs = player.currentPosition.coerceAtLeast(0L)
+                        repository.recordActivityEvent(
+                            episodeId = epId,
+                            eventType = "play_start",
+                            positionSec = posMs / 1000.0,
+                            source = detectPlaybackSource()
+                        )
+                    }
+                } else if (!isPlaying && wasActivelyPlaying) {
+                    wasActivelyPlaying = false
+                    val epId = currentEpisodeId() ?: lastRecordedEpisodeId
+                    if (epId != null) {
+                        val posMs = player.currentPosition.coerceAtLeast(0L)
+                        repository.recordActivityEvent(
+                            episodeId = epId,
+                            eventType = "play_stop",
+                            positionSec = posMs / 1000.0,
+                            source = detectPlaybackSource()
+                        )
+                    }
+                    persistCurrentPosition(played = false, triggerSync = true)
+                } else if (!isPlaying) {
                     persistCurrentPosition(played = false, triggerSync = true)
                 }
                 pushWidgetUpdate()
@@ -122,6 +157,28 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
                 val prevPos = activePositionMs
                 val prevDur = activeDurationMs
                 val epId = mediaItem?.mediaId?.let(AutoBrowseTree::extractEpisodeId)
+
+                // Record play_stop for previous episode if transitioning while playing
+                if (wasActivelyPlaying && prevEpId != null && prevEpId != epId) {
+                    val src = detectPlaybackSource()
+                    repository.recordActivityEvent(
+                        episodeId = prevEpId,
+                        eventType = "play_stop",
+                        positionSec = prevPos.coerceAtLeast(0L) / 1000.0,
+                        source = src
+                    )
+                    if (epId != null && player.isPlaying) {
+                        lastRecordedEpisodeId = epId
+                        repository.recordActivityEvent(
+                            episodeId = epId,
+                            eventType = "play_start",
+                            positionSec = player.currentPosition.coerceAtLeast(0L) / 1000.0,
+                            source = src
+                        )
+                    } else {
+                        wasActivelyPlaying = false
+                    }
+                }
 
                 // If switching away from an episode within 3 minutes of its end, mark it played
                 if (prevEpId != null && prevEpId != epId && prevDur > 0L) {
@@ -194,6 +251,8 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
     }
 
     private suspend fun handleWidgetPlayPause() {
+        lastTriggerSource = "widget"
+        lastTriggerSourceAtMs = SystemClock.elapsedRealtime()
         if (player.currentMediaItem != null) {
             if (player.isPlaying) {
                 player.pause()
@@ -338,6 +397,31 @@ class FoonpodMediaLibraryService : MediaLibraryService() {
 
     private fun currentEpisodeId(): String? =
         player.currentMediaItem?.mediaId?.let(AutoBrowseTree::extractEpisodeId)
+
+    private fun detectPlaybackSource(): String {
+        val trigger = lastTriggerSource
+        if (trigger != null && (SystemClock.elapsedRealtime() - lastTriggerSourceAtMs) < 5_000L) {
+            lastTriggerSource = null
+            return trigger
+        }
+        val controllers = mediaLibrarySession?.connectedControllers.orEmpty()
+        if (controllers.any { it.packageName.contains("gearhead", ignoreCase = true) }) {
+            return "android_auto"
+        }
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioManager != null) {
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val hasBt = outputs.any { dev ->
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+            }
+            if (hasBt) return "bluetooth"
+        }
+        return "app"
+    }
 
     private fun observeRemotePositionForEpisode(episodeId: String?) {
         remoteStateObserverJob?.cancel()

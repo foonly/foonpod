@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   HardDrive,
+  History,
   LogOut,
   Monitor,
   Moon,
@@ -33,6 +34,7 @@ export function SettingsPage({
   podcastsById,
   lastSyncedAt,
   onUpdatePrefs,
+  onUpdateRetentionDays,
   onExportOPML,
   onRemoveDownload,
   onClearDownloads,
@@ -47,6 +49,7 @@ export function SettingsPage({
   podcastsById: Record<string, Podcast>;
   lastSyncedAt: string | null;
   onUpdatePrefs: (next: UserPrefs) => void;
+  onUpdateRetentionDays: (days: number) => void;
   onExportOPML: () => void;
   onRemoveDownload: (episodeId: string) => void;
   onClearDownloads: () => void;
@@ -257,6 +260,56 @@ export function SettingsPage({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Playback Activity Retention */}
+      <div className="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900/60 dark:shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <History className="mt-0.5 h-5 w-5 text-violet-600 dark:text-violet-400" />
+            <div>
+              <div className="text-sm font-medium text-zinc-900 dark:text-white">
+                Playback activity retention
+              </div>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                Keep synced playback start/stop markers for this many days before automatically deleting them.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {[7, 14, 30, 90].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onUpdateRetentionDays(d)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                  prefs.activityRetentionDays === d
+                    ? 'bg-violet-600 text-white'
+                    : 'border border-zinc-300 text-zinc-700 hover:border-violet-500 dark:border-zinc-700 dark:text-zinc-300'
+                }`}
+              >
+                {d}d
+              </button>
+            ))}
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                value={prefs.activityRetentionDays}
+                onChange={(e) => {
+                  const n = parseInt(e.target.value, 10);
+                  if (Number.isFinite(n) && n >= 1 && n <= 3650) {
+                    onUpdateRetentionDays(n);
+                  }
+                }}
+                aria-label="Retention days"
+                className="w-16 rounded-lg border border-zinc-300 bg-transparent px-2 py-1 text-center text-xs text-zinc-900 dark:border-zinc-700 dark:text-white"
+              />
+              <span className="text-xs text-zinc-500">days</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Local Storage & Download Manager */}

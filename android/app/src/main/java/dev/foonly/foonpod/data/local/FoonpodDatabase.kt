@@ -13,9 +13,10 @@ import androidx.room.RoomDatabase
         PendingPlaybackEntity::class,
         QueueItemEntity::class,
         SegmentEntity::class,
-        DownloadEntity::class
+        DownloadEntity::class,
+        ActivityEventEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FoonpodDatabase : RoomDatabase() {

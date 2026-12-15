@@ -948,6 +948,8 @@ type SyncDeltaResult struct {
 	Queue          []string         `json:"queue"`
 	QueueUpdatedAt string           `json:"queue_updated_at"`
 	Segments       []EpisodeSegment `json:"segments"`
+	ActivityEvents []ActivityEvent  `json:"activity_events"`
+	UserSettings   *UserSettings    `json:"user_settings,omitempty"`
 }
 
 func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncDeltaResult, error) {
@@ -958,6 +960,7 @@ func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncD
 		PlaybackStates: []PlaybackState{},
 		Queue:          []string{},
 		Segments:       []EpisodeSegment{},
+		ActivityEvents: []ActivityEvent{},
 	}
 
 	// Podcasts (subscriptions modified since cursor, including soft-unsubscribed)
@@ -1063,7 +1066,296 @@ func (s *Store) QuerySyncDelta(ctx context.Context, userID, since string) (SyncD
 	}
 	segRows.Close()
 
+	// User settings & activity events within retention window
+	settings, err := s.GetUserSettings(ctx, userID)
+	if err != nil {
+		return res, err
+	}
+	res.UserSettings = &settings
+
+	cutoff := time.Now().UTC().AddDate(0, 0, -settings.ActivityRetentionDays).Format(time.RFC3339Nano)
+	actRows, err := s.DB.QueryContext(ctx, `
+		SELECT id, episode_id, podcast_id, episode_title, podcast_title, event_type,
+		       position_sec, occurred_at, device_id, device_name, platform, source, created_at
+		FROM activity_events
+		WHERE user_id = ? AND occurred_at >= ? AND (? = '' OR created_at > ?)
+		ORDER BY occurred_at DESC
+		LIMIT 1000
+	`, userID, cutoff, since, since)
+	if err != nil {
+		return res, err
+	}
+	for actRows.Next() {
+		var ev ActivityEvent
+		if err := actRows.Scan(
+			&ev.ID, &ev.EpisodeID, &ev.PodcastID, &ev.EpisodeTitle, &ev.PodcastTitle, &ev.EventType,
+			&ev.PositionSec, &ev.OccurredAt, &ev.DeviceID, &ev.DeviceName, &ev.Platform, &ev.Source, &ev.CreatedAt,
+		); err != nil {
+			actRows.Close()
+			return res, err
+		}
+		res.ActivityEvents = append(res.ActivityEvents, ev)
+	}
+	actRows.Close()
+
 	return res, nil
+}
+
+func (s *Store) GetUserSettings(ctx context.Context, userID string) (UserSettings, error) {
+	var st UserSettings
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT activity_retention_days, updated_at
+		FROM user_settings
+		WHERE user_id = ?
+	`, userID).Scan(&st.ActivityRetentionDays, &st.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserSettings{
+			ActivityRetentionDays: DefaultActivityRetentionDays,
+			UpdatedAt:             "",
+		}, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	if st.ActivityRetentionDays <= 0 {
+		st.ActivityRetentionDays = DefaultActivityRetentionDays
+	}
+	return st, nil
+}
+
+func (s *Store) UpsertUserSettings(ctx context.Context, userID string, incoming UserSettings) (UserSettings, bool, error) {
+	if incoming.ActivityRetentionDays < 1 || incoming.ActivityRetentionDays > 3650 {
+		return UserSettings{}, false, errors.New("activity_retention_days must be between 1 and 3650")
+	}
+	if incoming.UpdatedAt == "" {
+		incoming.UpdatedAt = NowUTC()
+	}
+	incomingTime, err := parseTimestamp(incoming.UpdatedAt)
+	if err != nil {
+		return UserSettings{}, false, fmt.Errorf("invalid updated_at: %w", err)
+	}
+	incoming.UpdatedAt = incomingTime.UTC().Format(time.RFC3339Nano)
+
+	existing, err := s.GetUserSettings(ctx, userID)
+	if err != nil {
+		return UserSettings{}, false, err
+	}
+	if existing.UpdatedAt != "" {
+		if existingTime, parseErr := parseTimestamp(existing.UpdatedAt); parseErr == nil && incomingTime.Before(existingTime) {
+			return existing, false, nil
+		}
+	}
+
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO user_settings (user_id, activity_retention_days, updated_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			activity_retention_days = excluded.activity_retention_days,
+			updated_at = excluded.updated_at
+	`, userID, incoming.ActivityRetentionDays, incoming.UpdatedAt)
+	if err != nil {
+		return UserSettings{}, false, err
+	}
+
+	// Prune events that are now outside the user's retention window
+	_, _ = s.PruneUserActivityEvents(ctx, userID, incoming.ActivityRetentionDays)
+	return incoming, true, nil
+}
+
+func (s *Store) InsertActivityEvents(ctx context.Context, userID string, dev Device, events []ActivityEvent) (int, error) {
+	if len(events) == 0 {
+		return 0, nil
+	}
+	settings, err := s.GetUserSettings(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	cutoffTime := time.Now().UTC().AddDate(0, 0, -settings.ActivityRetentionDays)
+	now := NowUTC()
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	inserted := 0
+	for _, ev := range events {
+		epID := strings.TrimSpace(ev.EpisodeID)
+		evType := strings.TrimSpace(ev.EventType)
+		if epID == "" || evType == "" {
+			continue
+		}
+		if ev.ID == "" {
+			ev.ID = uuid.NewString()
+		}
+		if ev.OccurredAt == "" {
+			ev.OccurredAt = now
+		}
+		occTime, parseErr := parseTimestamp(ev.OccurredAt)
+		if parseErr != nil {
+			occTime = time.Now().UTC()
+		}
+		if occTime.Before(cutoffTime) {
+			continue
+		}
+		occStr := occTime.UTC().Format(time.RFC3339Nano)
+
+		pos := ev.PositionSec
+		if pos < 0 {
+			pos = 0
+		}
+
+		devID := strings.TrimSpace(ev.DeviceID)
+		if devID == "" {
+			devID = dev.ID
+		}
+		devName := strings.TrimSpace(ev.DeviceName)
+		if devName == "" {
+			devName = dev.Name
+		}
+		platform := strings.TrimSpace(ev.Platform)
+		if platform == "" {
+			platform = dev.Platform
+		}
+		source := strings.TrimSpace(ev.Source)
+		if source == "" {
+			source = platform
+		}
+
+		podID := strings.TrimSpace(ev.PodcastID)
+		epTitle := strings.TrimSpace(ev.EpisodeTitle)
+		podTitle := strings.TrimSpace(ev.PodcastTitle)
+		if epTitle == "" || podTitle == "" || podID == "" {
+			var dbPodID, dbEpTitle, dbPodTitle string
+			if qErr := tx.QueryRowContext(ctx, `
+				SELECT e.podcast_id, e.title, p.title
+				FROM episodes e
+				JOIN podcasts p ON p.id = e.podcast_id
+				WHERE e.id = ?
+			`, epID).Scan(&dbPodID, &dbEpTitle, &dbPodTitle); qErr == nil {
+				if podID == "" {
+					podID = dbPodID
+				}
+				if epTitle == "" {
+					epTitle = dbEpTitle
+				}
+				if podTitle == "" {
+					podTitle = dbPodTitle
+				}
+			}
+		}
+
+		res, execErr := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO activity_events (
+				id, user_id, episode_id, podcast_id, episode_title, podcast_title,
+				event_type, position_sec, occurred_at, device_id, device_name, platform, source, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, ev.ID, userID, epID, podID, epTitle, podTitle, evType, pos, occStr, devID, devName, platform, source, now)
+		if execErr != nil {
+			return inserted, execErr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted++
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+func (s *Store) ListActivityEvents(ctx context.Context, userID, episodeID string, limit int) ([]ActivityEvent, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	settings, err := s.GetUserSettings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -settings.ActivityRetentionDays).Format(time.RFC3339Nano)
+
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, episode_id, podcast_id, episode_title, podcast_title, event_type,
+		       position_sec, occurred_at, device_id, device_name, platform, source, created_at
+		FROM activity_events
+		WHERE user_id = ? AND occurred_at >= ? AND (? = '' OR episode_id = ?)
+		ORDER BY occurred_at DESC
+		LIMIT ?
+	`, userID, cutoff, strings.TrimSpace(episodeID), strings.TrimSpace(episodeID), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []ActivityEvent{}
+	for rows.Next() {
+		var ev ActivityEvent
+		if err := rows.Scan(
+			&ev.ID, &ev.EpisodeID, &ev.PodcastID, &ev.EpisodeTitle, &ev.PodcastTitle, &ev.EventType,
+			&ev.PositionSec, &ev.OccurredAt, &ev.DeviceID, &ev.DeviceName, &ev.Platform, &ev.Source, &ev.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteUserActivityEvents(ctx context.Context, userID string) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM activity_events WHERE user_id = ?`, userID)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) PruneUserActivityEvents(ctx context.Context, userID string, retentionDays int) (int64, error) {
+	if retentionDays <= 0 {
+		retentionDays = DefaultActivityRetentionDays
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays).Format(time.RFC3339Nano)
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM activity_events WHERE user_id = ? AND occurred_at < ?`, userID, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) PruneExpiredActivityEvents(ctx context.Context) (int64, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT u.id, COALESCE(us.activity_retention_days, ?)
+		FROM users u
+		LEFT JOIN user_settings us ON us.user_id = u.id
+	`, DefaultActivityRetentionDays)
+	if err != nil {
+		return 0, err
+	}
+	type userRet struct {
+		userID string
+		days   int
+	}
+	var users []userRet
+	for rows.Next() {
+		var ur userRet
+		if err := rows.Scan(&ur.userID, &ur.days); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		users = append(users, ur)
+	}
+	rows.Close()
+
+	var total int64
+	for _, ur := range users {
+		n, err := s.PruneUserActivityEvents(ctx, ur.userID, ur.days)
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
 }
 
 func parseTimestamp(s string) (time.Time, error) {

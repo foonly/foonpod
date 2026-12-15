@@ -87,6 +87,29 @@ export interface SearchResult {
   genre: string;
 }
 
+export interface UserSettings {
+  activity_retention_days: number;
+  updated_at?: string;
+}
+
+export type ActivityEventType = 'play_start' | 'play_stop' | string;
+
+export interface ActivityEvent {
+  id: string;
+  episode_id: string;
+  podcast_id?: string;
+  episode_title?: string;
+  podcast_title?: string;
+  event_type: ActivityEventType;
+  position_sec: number;
+  occurred_at: string;
+  device_id?: string;
+  device_name?: string;
+  platform?: string;
+  source?: string;
+  created_at?: string;
+}
+
 export interface SyncResponse {
   server_time: string;
   podcasts: Podcast[];
@@ -95,6 +118,8 @@ export interface SyncResponse {
   queue: string[];
   queue_updated_at: string;
   segments: EpisodeSegment[];
+  activity_events?: ActivityEvent[];
+  user_settings?: UserSettings;
 }
 
 export interface TranscriptUtterance {

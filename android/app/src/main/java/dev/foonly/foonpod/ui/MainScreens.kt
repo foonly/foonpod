@@ -784,6 +784,26 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "activity_retention") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Playback activity retention", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Automatically delete synced start/stop markers after ${prefs.activityRetentionDays} ${if (prefs.activityRetentionDays == 1) "day" else "days"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(7, 14, 30, 90, 365).forEach { days ->
+                        FilterChip(
+                            selected = prefs.activityRetentionDays == days,
+                            onClick = { scope.launch { repository.updateActivityRetentionDays(days) } },
+                            label = { Text("${days}d") }
+                        )
+                    }
+                }
+            }
+        }
+
         item(key = "dl_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),

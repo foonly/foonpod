@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Headphones,
+  History,
   Library,
   ListMusic,
   RefreshCw,
@@ -10,6 +11,7 @@ import {
 import { ApiError, FoonpodClient } from './api/client';
 import { AuthView } from './components/AuthView';
 import { PlayerBar } from './components/PlayerBar';
+import { ActivityPage } from './pages/ActivityPage';
 import { DiscoverPage } from './pages/DiscoverPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { PodcastDetailPage } from './pages/PodcastDetailPage';
@@ -23,25 +25,33 @@ import {
   removeDownloadedAudio,
 } from './storage/audioCache';
 import {
+  clearPendingActivityMatching,
   clearPendingPlaybackMatching,
   clearPendingQueueIfMatching,
+  loadCachedActivityEvents,
+  loadPendingActivityEvents,
   loadPendingPlayback,
   loadPendingQueue,
+  loadPendingUserSettings,
   loadPrefs,
   loadSession,
   loadSyncCursor,
+  mergeActivityEvents,
+  pruneActivityByRetention,
   queuePendingPlayback,
   removePendingPlaybackIfMatching,
+  saveCachedActivityEvents,
   savePendingQueue,
+  savePendingUserSettings,
   savePrefs,
   saveSession,
   saveSyncCursor,
   type UserPrefs,
 } from './storage/offlineStore';
 import { applyTheme, subscribeSystemTheme } from './utils/theme';
-import type { AuthSession, Episode, PlaybackState, Podcast } from './types';
+import type { ActivityEvent, AuthSession, Episode, PlaybackState, Podcast } from './types';
 
-type Tab = 'library' | 'queue' | 'discover' | 'settings';
+type Tab = 'library' | 'queue' | 'activity' | 'discover' | 'settings';
 
 interface RouteState {
   tab: Tab;
@@ -52,6 +62,7 @@ function parseHashRoute(hash: string): RouteState {
   const clean = hash.replace(/^#\/?/, '').trim();
   if (!clean || clean === 'library') return { tab: 'library', podcastId: null };
   if (clean === 'queue') return { tab: 'queue', podcastId: null };
+  if (clean === 'activity') return { tab: 'activity', podcastId: null };
   if (clean === 'discover') return { tab: 'discover', podcastId: null };
   if (clean === 'settings') return { tab: 'settings', podcastId: null };
   if (clean.startsWith('podcast/')) {
@@ -98,6 +109,11 @@ export function App() {
   const [podcasts, setPodcasts] = useState<Podcast[]>([]);
   const [episodesById, setEpisodesById] = useState<Record<string, Episode>>({});
   const [queueIds, setQueueIds] = useState<string[]>([]);
+  const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>(() =>
+    loadCachedActivityEvents(loadPrefs().activityRetentionDays),
+  );
+  const retentionDaysRef = useRef(prefs.activityRetentionDays);
+  retentionDaysRef.current = prefs.activityRetentionDays;
   const [downloadedSizes, setDownloadedSizes] = useState<Record<string, number>>({});
   const downloadedIds = useMemo(() => new Set(Object.keys(downloadedSizes)), [downloadedSizes]);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
@@ -128,6 +144,7 @@ export function App() {
     setPodcasts([]);
     setEpisodesById({});
     setQueueIds([]);
+    setActivityEvents([]);
     setSelectedPodcastId(null);
   }, []);
 
@@ -146,23 +163,55 @@ export function App() {
       try {
         const pendingPlayback = Object.values(loadPendingPlayback());
         const pendingQueue = loadPendingQueue();
+        const pendingActivity = loadPendingActivityEvents();
+        const pendingSettings = loadPendingUserSettings();
         const since = fullRefresh ? '' : loadSyncCursor();
 
         const delta = await client.sync({
           since,
           playback_updates: pendingPlayback,
           queue_update: pendingQueue,
+          activity_events: pendingActivity.length > 0 ? pendingActivity : undefined,
+          user_settings: pendingSettings ?? undefined,
         });
 
         clearPendingPlaybackMatching(pendingPlayback);
         if (pendingQueue) {
           clearPendingQueueIfMatching(pendingQueue.updated_at);
         }
+        if (pendingActivity.length > 0) {
+          clearPendingActivityMatching(pendingActivity.map((e) => e.id));
+        }
+        if (pendingSettings) {
+          savePendingUserSettings(null);
+        }
         saveSyncCursor(delta.server_time);
         setLastSyncedAt(delta.server_time);
         if (!loadPendingQueue()) {
           setQueueIds(delta.queue ?? []);
         }
+
+        let effectiveRetention = retentionDaysRef.current;
+        if (delta.user_settings && delta.user_settings.activity_retention_days > 0) {
+          effectiveRetention = delta.user_settings.activity_retention_days;
+          retentionDaysRef.current = effectiveRetention;
+          setPrefs((prev) => {
+            if (prev.activityRetentionDays === effectiveRetention) return prev;
+            const next = { ...prev, activityRetentionDays: effectiveRetention };
+            savePrefs(next);
+            return next;
+          });
+        }
+
+        setActivityEvents((prev) => {
+          const merged = mergeActivityEvents(
+            fullRefresh ? [] : prev,
+            delta.activity_events ?? [],
+            effectiveRetention,
+          );
+          saveCachedActivityEvents(merged);
+          return merged;
+        });
 
         // Refresh full subscribed list for accurate unplayed counts
         const list = await client.listPodcasts();
@@ -484,6 +533,62 @@ export function App() {
     [client, selectedPodcastId],
   );
 
+  const handleActivityEvent = useCallback(
+    (ev: ActivityEvent) => {
+      setActivityEvents((prev) => {
+        const merged = mergeActivityEvents(prev, [ev], retentionDaysRef.current);
+        saveCachedActivityEvents(merged);
+        return merged;
+      });
+      void client
+        .createActivity([ev])
+        .then(() => {
+          clearPendingActivityMatching([ev.id]);
+        })
+        .catch(() => {
+          // Stays queued in outbox until next sync
+        });
+    },
+    [client],
+  );
+
+  const handleUpdateRetentionDays = useCallback(
+    (days: number) => {
+      const clamped = Math.max(1, Math.min(3650, Math.round(days)));
+      retentionDaysRef.current = clamped;
+      setPrefs((prev) => {
+        const next = { ...prev, activityRetentionDays: clamped };
+        savePrefs(next);
+        return next;
+      });
+      setActivityEvents((prev) => {
+        const pruned = pruneActivityByRetention(prev, clamped);
+        saveCachedActivityEvents(pruned);
+        return pruned;
+      });
+      const payload = {
+        activity_retention_days: clamped,
+        updated_at: new Date().toISOString(),
+      };
+      savePendingUserSettings(payload);
+      void client
+        .updateSettings(payload)
+        .then(() => {
+          savePendingUserSettings(null);
+        })
+        .catch(() => {
+          // Stays pending until next sync
+        });
+    },
+    [client],
+  );
+
+  const handleClearActivity = useCallback(() => {
+    setActivityEvents([]);
+    saveCachedActivityEvents([]);
+    void client.clearActivity().catch(() => {});
+  }, [client]);
+
   const handleUpdatePrefs = useCallback((next: UserPrefs) => {
     setPrefs(next);
     savePrefs(next);
@@ -524,6 +629,7 @@ export function App() {
       onPlaybackRateChange={(rate) => handleUpdatePrefs({ ...prefs, playbackRate: rate })}
       onProgressSync={handleProgressSync}
       onEpisodeEnded={handleEpisodeEnded}
+      onActivityEvent={handleActivityEvent}
     >
       <div className="flex h-screen flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -543,6 +649,7 @@ export function App() {
                 [
                   { id: 'library', label: 'Library', icon: Library },
                   { id: 'queue', label: `Up Next (${queueIds.length})`, icon: ListMusic },
+                  { id: 'activity', label: 'Activity', icon: History },
                   { id: 'discover', label: 'Discover', icon: Compass },
                   { id: 'settings', label: 'Settings', icon: Settings },
                 ] as const
@@ -593,7 +700,7 @@ export function App() {
           <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
             {/* Mobile Nav */}
             <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1 md:hidden">
-              {(['library', 'queue', 'discover', 'settings'] as const).map((t) => (
+              {(['library', 'queue', 'activity', 'discover', 'settings'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -711,6 +818,14 @@ export function App() {
                   onDetectAds={(ep, force) => void handleDetectAds(ep, force)}
                   onRefreshEpisode={handleRefreshEpisode}
                 />
+              ) : tab === 'activity' ? (
+                <ActivityPage
+                  events={activityEvents}
+                  episodesById={episodesById}
+                  podcastsById={podcastsById}
+                  retentionDays={prefs.activityRetentionDays}
+                  onClearActivity={handleClearActivity}
+                />
               ) : tab === 'discover' ? (
                 <DiscoverPage
                   client={client}
@@ -730,6 +845,7 @@ export function App() {
                   podcastsById={podcastsById}
                   lastSyncedAt={lastSyncedAt}
                   onUpdatePrefs={handleUpdatePrefs}
+                  onUpdateRetentionDays={handleUpdateRetentionDays}
                   onRemoveDownload={(id) => void handleRemoveDownload(id)}
                   onExportOPML={async () => {
                     const xml = await client.exportOPML();
@@ -752,7 +868,7 @@ export function App() {
           </main>
         </div>
 
-        <PlayerBar client={client} />
+        <PlayerBar client={client} activityEvents={activityEvents} />
       </div>
     </PlayerProvider>
   );

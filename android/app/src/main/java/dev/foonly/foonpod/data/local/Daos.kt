@@ -362,11 +362,37 @@ interface FoonpodDao {
     @Query("DELETE FROM downloads")
     suspend fun clearDownloads()
 
+    // Activity events
+    @Query("SELECT * FROM activity_events ORDER BY occurredAt DESC LIMIT :limit")
+    fun observeRecentActivity(limit: Int = 200): Flow<List<ActivityEventEntity>>
+
+    @Query("SELECT * FROM activity_events WHERE episodeId = :episodeId ORDER BY occurredAt DESC LIMIT :limit")
+    fun observeEpisodeActivity(episodeId: String, limit: Int = 100): Flow<List<ActivityEventEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertActivityEvents(events: List<ActivityEventEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertActivityEvent(event: ActivityEventEntity)
+
+    @Query("SELECT * FROM activity_events WHERE synced = 0 ORDER BY occurredAt ASC")
+    suspend fun getPendingActivityEvents(): List<ActivityEventEntity>
+
+    @Query("UPDATE activity_events SET synced = 1 WHERE id IN (:ids)")
+    suspend fun markActivityEventsSynced(ids: List<String>)
+
+    @Query("DELETE FROM activity_events WHERE occurredAt < :cutoffIso")
+    suspend fun pruneActivityBefore(cutoffIso: String)
+
+    @Query("DELETE FROM activity_events")
+    suspend fun clearActivityEvents()
+
     @Transaction
     suspend fun clearAllUserData() {
         clearPendingPlayback()
         clearQueue()
         clearDownloads()
+        clearActivityEvents()
         deleteAllSegments()
         deleteAllPlaybackStates()
         deleteAllEpisodes()

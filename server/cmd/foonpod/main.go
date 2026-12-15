@@ -61,6 +61,25 @@ func main() {
 	feedSvc.StartPoller(ctx, cfg.PollInterval)
 	adDetectSvc.StartWorker(ctx)
 
+	// Periodically prune expired playback activity events according to each user's retention setting.
+	go func() {
+		if n, err := store.PruneExpiredActivityEvents(ctx); err == nil && n > 0 {
+			log.Printf("activity: pruned %d expired events on startup", n)
+		}
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if n, err := store.PruneExpiredActivityEvents(ctx); err == nil && n > 0 {
+					log.Printf("activity: pruned %d expired events", n)
+				}
+			}
+		}
+	}()
+
 	apiServer := &httpapi.Server{
 		Store:       store,
 		Auth:        authSvc,

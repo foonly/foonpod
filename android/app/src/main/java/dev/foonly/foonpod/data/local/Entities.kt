@@ -89,6 +89,26 @@ data class DownloadEntity(
     val sizeBytes: Long
 )
 
+@Entity(
+    tableName = "activity_events",
+    indices = [Index("episodeId"), Index("occurredAt"), Index("synced")]
+)
+data class ActivityEventEntity(
+    @PrimaryKey val id: String,
+    val episodeId: String,
+    val podcastId: String = "",
+    val episodeTitle: String = "",
+    val podcastTitle: String = "",
+    val eventType: String, // "play_start" | "play_stop"
+    val positionSec: Double,
+    val occurredAt: String,
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val platform: String = "",
+    val source: String = "",
+    val synced: Boolean = true
+)
+
 data class EpisodeWithDetails(
     @Embedded val episode: EpisodeEntity,
     val podcastTitle: String?,

@@ -17,6 +17,50 @@ export function formatDate(iso: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+export function formatDateTime(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatRelativeTime(iso: string): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.round((Date.now() - ts) / 1000);
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.round(diffHr / 24);
+  if (diffDay < 30) return `${diffDay}d ago`;
+  return formatDate(iso);
+}
+
+export function formatActivitySource(deviceName?: string, platform?: string, source?: string): string {
+  const base = deviceName || platform || 'Unknown player';
+  const srcLabel =
+    source === 'android_auto'
+      ? 'Android Auto'
+      : source === 'bluetooth'
+        ? 'Bluetooth'
+        : source === 'widget'
+          ? 'Widget'
+          : source === 'media_button'
+            ? 'Media button'
+            : source && source !== platform && source !== 'app' && source !== 'web'
+              ? source
+              : '';
+  return srcLabel ? `${base} (${srcLabel})` : base;
+}
+
 const stripHtmlCache = new Map<string, string>();
 const STRIP_HTML_CACHE_MAX = 2000;
 

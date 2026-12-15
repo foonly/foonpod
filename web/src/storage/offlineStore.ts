@@ -1,9 +1,12 @@
-import type { AuthSession, PlaybackState } from '../types';
+import type { ActivityEvent, AuthSession, PlaybackState, UserSettings } from '../types';
 
 const SESSION_KEY = 'foonpod:session';
 const CURSOR_KEY = 'foonpod:sync_cursor';
 const OUTBOX_PLAYBACK_KEY = 'foonpod:outbox_playback';
 const OUTBOX_QUEUE_KEY = 'foonpod:outbox_queue';
+const OUTBOX_ACTIVITY_KEY = 'foonpod:outbox_activity';
+const CACHE_ACTIVITY_KEY = 'foonpod:activity_events';
+const OUTBOX_SETTINGS_KEY = 'foonpod:outbox_settings';
 const PREFS_KEY = 'foonpod:prefs';
 
 export type ThemeMode = 'system' | 'dark' | 'light';
@@ -21,6 +24,7 @@ export interface UserPrefs {
   autoDeletePlayed: boolean;
   playbackRate: number;
   theme: ThemeMode;
+  activityRetentionDays: number;
 }
 
 const DEFAULT_PREFS: UserPrefs = {
@@ -34,6 +38,7 @@ const DEFAULT_PREFS: UserPrefs = {
   autoDeletePlayed: true,
   playbackRate: 1.0,
   theme: 'system',
+  activityRetentionDays: 30,
 };
 
 export function loadSession(): AuthSession | null {
@@ -49,6 +54,9 @@ export function saveSession(session: AuthSession | null) {
   if (!session) {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(CURSOR_KEY);
+    localStorage.removeItem(OUTBOX_ACTIVITY_KEY);
+    localStorage.removeItem(CACHE_ACTIVITY_KEY);
+    localStorage.removeItem(OUTBOX_SETTINGS_KEY);
     return;
   }
   localStorage.setItem(SESSION_KEY, JSON.stringify(session));
@@ -162,4 +170,89 @@ export function loadPrefs(): UserPrefs {
 
 export function savePrefs(prefs: UserPrefs) {
   localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+}
+
+export function loadPendingActivityEvents(): ActivityEvent[] {
+  try {
+    const raw = localStorage.getItem(OUTBOX_ACTIVITY_KEY);
+    return raw ? (JSON.parse(raw) as ActivityEvent[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function queuePendingActivityEvent(event: ActivityEvent) {
+  const list = loadPendingActivityEvents();
+  if (!list.some((e) => e.id === event.id)) {
+    list.push(event);
+    localStorage.setItem(OUTBOX_ACTIVITY_KEY, JSON.stringify(list.slice(-500)));
+  }
+}
+
+export function clearPendingActivityMatching(sentIds: string[]) {
+  if (sentIds.length === 0) return;
+  const sentSet = new Set(sentIds);
+  const remaining = loadPendingActivityEvents().filter((e) => !sentSet.has(e.id));
+  if (remaining.length === 0) {
+    localStorage.removeItem(OUTBOX_ACTIVITY_KEY);
+  } else {
+    localStorage.setItem(OUTBOX_ACTIVITY_KEY, JSON.stringify(remaining));
+  }
+}
+
+export function pruneActivityByRetention(events: ActivityEvent[], retentionDays: number): ActivityEvent[] {
+  const days = Math.max(1, retentionDays || 30);
+  const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
+  return events.filter((e) => {
+    const ts = Date.parse(e.occurred_at);
+    return !Number.isFinite(ts) || ts >= cutoffMs;
+  });
+}
+
+export function mergeActivityEvents(
+  existing: ActivityEvent[],
+  incoming: ActivityEvent[],
+  retentionDays: number,
+): ActivityEvent[] {
+  const map = new Map<string, ActivityEvent>();
+  for (const ev of existing) map.set(ev.id, ev);
+  for (const ev of incoming) map.set(ev.id, ev);
+  const pruned = pruneActivityByRetention(Array.from(map.values()), retentionDays);
+  pruned.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  return pruned.slice(0, 1000);
+}
+
+export function loadCachedActivityEvents(retentionDays = 30): ActivityEvent[] {
+  try {
+    const raw = localStorage.getItem(CACHE_ACTIVITY_KEY);
+    const parsed = raw ? (JSON.parse(raw) as ActivityEvent[]) : [];
+    return pruneActivityByRetention(parsed, retentionDays);
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedActivityEvents(events: ActivityEvent[]) {
+  if (events.length === 0) {
+    localStorage.removeItem(CACHE_ACTIVITY_KEY);
+  } else {
+    localStorage.setItem(CACHE_ACTIVITY_KEY, JSON.stringify(events.slice(0, 1000)));
+  }
+}
+
+export function loadPendingUserSettings(): UserSettings | null {
+  try {
+    const raw = localStorage.getItem(OUTBOX_SETTINGS_KEY);
+    return raw ? (JSON.parse(raw) as UserSettings) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePendingUserSettings(settings: UserSettings | null) {
+  if (!settings) {
+    localStorage.removeItem(OUTBOX_SETTINGS_KEY);
+  } else {
+    localStorage.setItem(OUTBOX_SETTINGS_KEY, JSON.stringify(settings));
+  }
 }

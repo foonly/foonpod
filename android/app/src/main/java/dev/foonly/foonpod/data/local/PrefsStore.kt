@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -29,7 +30,8 @@ data class AppPrefs(
     val autoDeletePlayed: Boolean = true,
     val playbackSpeed: Float = 1.0f,
     val lastSyncedAt: String = "",
-    val themeMode: String = "system"
+    val themeMode: String = "system",
+    val activityRetentionDays: Int = 30
 )
 
 class PrefsStore(private val context: Context) {
@@ -40,6 +42,7 @@ class PrefsStore(private val context: Context) {
         val USERNAME = stringPreferencesKey("username")
         val SYNC_CURSOR = stringPreferencesKey("sync_cursor")
         val PENDING_QUEUE_UPDATED_AT = stringPreferencesKey("pending_queue_updated_at")
+        val PENDING_SETTINGS_UPDATED_AT = stringPreferencesKey("pending_settings_updated_at")
         val AUTO_SKIP_ADS = booleanPreferencesKey("auto_skip_ads")
         val SKIP_HOST_READ = booleanPreferencesKey("skip_host_read")
         val SKIP_INSERTED_AD = booleanPreferencesKey("skip_inserted_ad")
@@ -50,6 +53,7 @@ class PrefsStore(private val context: Context) {
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val LAST_SYNCED_AT = stringPreferencesKey("last_synced_at")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ACTIVITY_RETENTION_DAYS = intPreferencesKey("activity_retention_days")
     }
 
     val sessionFlow: Flow<UserSession?> = context.dataStore.data.map { p ->
@@ -81,7 +85,8 @@ class PrefsStore(private val context: Context) {
             autoDeletePlayed = p[Keys.AUTO_DELETE_PLAYED] ?: true,
             playbackSpeed = p[Keys.PLAYBACK_SPEED] ?: 1.0f,
             lastSyncedAt = p[Keys.LAST_SYNCED_AT].orEmpty(),
-            themeMode = themeMode
+            themeMode = themeMode,
+            activityRetentionDays = (p[Keys.ACTIVITY_RETENTION_DAYS] ?: 30).coerceIn(1, 3650)
         )
     }
 
@@ -104,6 +109,7 @@ class PrefsStore(private val context: Context) {
             p.remove(Keys.USERNAME)
             p.remove(Keys.SYNC_CURSOR)
             p.remove(Keys.PENDING_QUEUE_UPDATED_AT)
+            p.remove(Keys.PENDING_SETTINGS_UPDATED_AT)
             p.remove(Keys.LAST_SYNCED_AT)
         }
     }
@@ -162,6 +168,23 @@ class PrefsStore(private val context: Context) {
     suspend fun setThemeMode(mode: String) {
         val normalized = if (mode == "dark" || mode == "light" || mode == "system") mode else "system"
         context.dataStore.edit { it[Keys.THEME_MODE] = normalized }
+    }
+
+    suspend fun setActivityRetentionDays(days: Int, pendingUpdatedAt: String? = null) {
+        val clamped = days.coerceIn(1, 3650)
+        context.dataStore.edit { p ->
+            p[Keys.ACTIVITY_RETENTION_DAYS] = clamped
+            if (pendingUpdatedAt != null) {
+                p[Keys.PENDING_SETTINGS_UPDATED_AT] = pendingUpdatedAt
+            }
+        }
+    }
+
+    suspend fun getPendingSettingsUpdatedAt(): String? =
+        context.dataStore.data.first()[Keys.PENDING_SETTINGS_UPDATED_AT]?.takeIf { it.isNotBlank() }
+
+    suspend fun clearPendingSettingsUpdatedAt() {
+        context.dataStore.edit { it.remove(Keys.PENDING_SETTINGS_UPDATED_AT) }
     }
 
     suspend fun getPrefs(): AppPrefs = prefsFlow.first()

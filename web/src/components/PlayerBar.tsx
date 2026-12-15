@@ -4,6 +4,7 @@ import {
   FastForward,
   FileText,
   HardDrive,
+  History,
   Pause,
   Play,
   Radio,
@@ -13,14 +14,21 @@ import {
   X,
 } from 'lucide-react';
 import type { FoonpodClient } from '../api/client';
-import type { TranscriptUtterance } from '../types';
+import type { ActivityEvent, TranscriptUtterance } from '../types';
 import { usePlayer } from '../player/PlayerContext';
 import { formatTime } from '../utils/format';
+import { ActivityDrawer } from './ActivityDrawer';
 import { TranscriptDrawer } from './TranscriptDrawer';
 
 const RATES = [0.8, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
-export function PlayerBar({ client }: { client: FoonpodClient }) {
+export function PlayerBar({
+  client,
+  activityEvents,
+}: {
+  client: FoonpodClient;
+  activityEvents: ActivityEvent[];
+}) {
   const {
     currentEpisode,
     currentPodcast,
@@ -43,6 +51,12 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
   const [utterances, setUtterances] = useState<TranscriptUtterance[]>([]);
   const [showCaptions, setShowCaptions] = useState(false);
   const [showDrawer, setShowDrawer] = useState(false);
+  const [showActivityDrawer, setShowActivityDrawer] = useState(false);
+
+  const episodeActivity = useMemo(() => {
+    if (!currentEpisode) return [];
+    return activityEvents.filter((e) => e.episode_id === currentEpisode.id);
+  }, [activityEvents, currentEpisode]);
 
   useEffect(() => {
     setUtterances([]);
@@ -119,6 +133,18 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
           currentTime={currentTime}
           onSeek={seek}
           onClose={() => setShowDrawer(false)}
+        />
+      )}
+
+      {showActivityDrawer && (
+        <ActivityDrawer
+          title={currentEpisode.title}
+          events={episodeActivity}
+          onJumpTo={(sec) => {
+            seek(sec);
+            setShowActivityDrawer(false);
+          }}
+          onClose={() => setShowActivityDrawer(false)}
         />
       )}
 
@@ -259,6 +285,21 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
           <span className="font-mono text-xs text-zinc-600 dark:text-zinc-400">
             {formatTime(currentTime)} / {formatTime(maxDur)}
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              setShowActivityDrawer((v) => !v);
+              setShowDrawer(false);
+            }}
+            title="Playback start/stop history (jump back)"
+            className={`rounded-md border p-1.5 transition ${
+              showActivityDrawer
+                ? 'border-violet-500 bg-violet-500/15 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300'
+                : 'border-zinc-300 text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-500 dark:hover:text-white'
+            }`}
+          >
+            <History className="h-4 w-4" />
+          </button>
           {utterances.length > 0 && (
             <>
               <button
@@ -275,7 +316,10 @@ export function PlayerBar({ client }: { client: FoonpodClient }) {
               </button>
               <button
                 type="button"
-                onClick={() => setShowDrawer((v) => !v)}
+                onClick={() => {
+                  setShowDrawer((v) => !v);
+                  setShowActivityDrawer(false);
+                }}
                 title="Open searchable transcript"
                 className={`rounded-md border p-1.5 transition ${
                   showDrawer
